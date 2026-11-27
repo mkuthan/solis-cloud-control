@@ -12,6 +12,7 @@ class FakeSolisApiClient:
     cids_old: dict[int, str | None] = field(default_factory=dict)
     inverter_details_response: dict[str, Any] = field(default_factory=dict)
     registers: dict[int, int] = field(default_factory=dict)
+    read_registers_calls: list[tuple[int, str, int, float]] = field(default_factory=list)
     at_command_frames: list[str] = field(default_factory=list)
     read_max_retry_time: float | None = None
     read_batch_max_retry_time: float | None = None
@@ -54,10 +55,12 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         addr: int,
-        function_code: str = "03",  # noqa: ARG002
+        function_code: str = "03",
         register_number: int = 1,
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> list[int]:
+        self.read_registers_calls.append((addr, function_code, register_number, max_retry_time))
+
         if self.read_registers_error is not None:
             raise self.read_registers_error
 
