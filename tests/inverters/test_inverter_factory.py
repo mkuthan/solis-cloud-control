@@ -53,6 +53,7 @@ async def test_create_inverter_info(api_client: FakeSolisApiClient) -> None:
         "parallelNumber": "any parallel number",
         "parallelBattery": "any parallel battery",
     }
+    api_client.registers = {34502: 0xAA55, 34503: 3}
 
     result = (await create_inverter(api_client, INVERTER_SN)).info
 
@@ -69,6 +70,7 @@ async def test_create_inverter_info(api_client: FakeSolisApiClient) -> None:
     assert result.parallel_number == "any parallel number"
     assert result.parallel_battery == "any parallel battery"
     assert result.tou_v2_mode is None
+    assert result.remote_dispatch == [0xAA55, 3]
 
 
 async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClient) -> None:
@@ -85,6 +87,7 @@ async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClien
     assert result.power is None
     assert result.power_unit is None
     assert result.tou_v2_mode is None
+    assert result.remote_dispatch == [0, 0]
 
 
 async def test_create_inverter_details_error(api_client: FakeSolisApiClient) -> None:
@@ -94,10 +97,22 @@ async def test_create_inverter_details_error(api_client: FakeSolisApiClient) -> 
         await create_inverter(api_client, INVERTER_SN)
 
 
+async def test_create_inverter_dispatch_registers_read_error(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.read_registers_error = SolisCloudControlApiError("any error")
+
+    with pytest.raises(SolisCloudControlApiError):
+        await create_inverter(api_client, INVERTER_SN)
+
+
 async def test_create_string_inverter(api_client: FakeSolisApiClient) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "0"}
 
+    api_client.read_registers_error = SolisCloudControlApiError("string inverters must not read dispatch registers")
+
     result = await create_inverter(api_client, INVERTER_SN)
+
+    assert result.info.remote_dispatch is None
 
     expected = Inverter(
         info=result.info,
