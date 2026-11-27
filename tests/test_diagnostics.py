@@ -29,4 +29,4 @@ async def test_diagnostics(
         "coordinator_data": asdict(setup_integration.runtime_data.coordinator.data),
     }
     assert diagnostics["coordinator_data"]["cids"][1] == "any value"
-    assert diagnostics["coordinator_data"]["remote_dispatch"] is None
+    assert diagnostics["coordinator_data"]["remote_dispatch"]["capabilities"] == {"supported": True, "version": 3}
