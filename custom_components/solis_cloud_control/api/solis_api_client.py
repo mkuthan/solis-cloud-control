@@ -109,7 +109,7 @@ class SolisCloudControlApiClient(SolisCloudControlApiProtocol):
         addr: int,
         function_code: str = "03",
         register_number: int = 1,
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> list[int]:
         async def read_operation() -> list[int]:
             payload = {
@@ -197,7 +197,7 @@ class SolisCloudControlApiClient(SolisCloudControlApiProtocol):
         self,
         inverter_sn: str,
         frame: str,
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> None:
         async def control_at_command_operation() -> None:
             payload = {"inverterSn": inverter_sn, "atCommand": f"AT+TEST=GIN485:{frame}"}

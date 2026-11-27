@@ -11,6 +11,8 @@ class FakeSolisApiClient:
     cids: dict[int, str] = field(default_factory=dict)
     cids_old: dict[int, str | None] = field(default_factory=dict)
     inverter_details_response: dict[str, Any] = field(default_factory=dict)
+    read_max_retry_time: float | None = None
+    read_batch_max_retry_time: float | None = None
 
     read_error: Exception | None = None
     read_batch_error: Exception | None = None
@@ -21,8 +23,10 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         cid: int,
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> str:
+        self.read_max_retry_time = max_retry_time
+
         if self.read_error is not None:
             raise self.read_error
 
@@ -33,8 +37,10 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         cids: list[int],
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> dict[int, str]:
+        self.read_batch_max_retry_time = max_retry_time
+
         if self.read_batch_error is not None:
             raise self.read_batch_error
 
