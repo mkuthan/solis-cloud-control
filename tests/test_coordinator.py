@@ -11,11 +11,11 @@ from custom_components.solis_cloud_control.domain.remote_dispatch import (
     HOLDING_COUNT,
     HOLDING_START,
     DispatchCapabilities,
-    RegisterWrite,
     RemoteDispatch,
 )
 from custom_components.solis_cloud_control.services.cid_service import CidService, CidServiceError
-from custom_components.solis_cloud_control.services.register_service import RegisterService
+from custom_components.solis_cloud_control.services.register_service import RegisterService, RegisterServiceError
+from custom_components.solis_cloud_control.utils.modbus import build_write_registers_frame
 from tests.helpers import assert_control
 
 if TYPE_CHECKING:
@@ -204,16 +204,14 @@ def _dispatch_registers() -> dict[int, int | None]:
     return {HOLDING_START + offset: 0 for offset in range(HOLDING_COUNT)}
 
 
-async def test_async_update_dispatch(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
-) -> None:
+async def test_async_update_dispatch(coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient) -> None:
     registers = _dispatch_registers()
     coordinator.data = coordinator._snapshot({}, registers)
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_update_dispatch(lambda dispatch: dispatch.with_failsafe_minutes(15))
 
-    mock_register_service.write.assert_awaited_once_with([RegisterWrite(HOLDING_START, (0, 15, 0, 0, 0))])
+    assert api_client.at_command_frames == [build_write_registers_frame(HOLDING_START, (0, 15, 0, 0, 0))]
     assert coordinator._registers[HOLDING_START + 1] == 15
     assert coordinator.data is not None
     assert coordinator.data.remote_dispatch is not None
@@ -223,7 +221,7 @@ async def test_async_update_dispatch(
 
 
 async def test_async_update_dispatch_without_changes(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     registers = _dispatch_registers()
     coordinator.data = coordinator._snapshot({}, registers)
@@ -231,18 +229,18 @@ async def test_async_update_dispatch_without_changes(
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_update_dispatch(lambda dispatch: dispatch)
 
-    mock_register_service.write.assert_not_awaited()
+    assert api_client.at_command_frames == []
     mock_request_refresh.assert_not_awaited()
     assert coordinator._registers == registers
 
 
 async def test_async_update_dispatch_service_error(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     registers = _dispatch_registers()
     coordinator.data = coordinator._snapshot({}, registers)
     before = coordinator.data.remote_dispatch
-    mock_register_service.write.side_effect = RegisterServiceError("any error")
+    api_client.control_at_command_error = SolisCloudControlApiError("any error")
 
     with pytest.raises(RegisterServiceError, match="any error"):
         await coordinator.async_update_dispatch(lambda dispatch: dispatch.with_failsafe_minutes(15))
@@ -252,30 +250,28 @@ async def test_async_update_dispatch_service_error(
 
 
 async def test_async_update_dispatch_invalid_edit(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     coordinator.data = coordinator._snapshot({}, _dispatch_registers())
 
     with pytest.raises(ValueError, match="failsafe"):
         await coordinator.async_update_dispatch(lambda dispatch: dispatch.with_failsafe_minutes(0))
 
-    mock_register_service.write.assert_not_awaited()
+    assert api_client.at_command_frames == []
 
 
 async def test_async_update_dispatch_without_state(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     coordinator.data = SolisCloudControlData()
 
     with pytest.raises(RegisterServiceError, match="not available"):
         await coordinator.async_update_dispatch(lambda dispatch: dispatch)
 
-    mock_register_service.write.assert_not_awaited()
+    assert api_client.at_command_frames == []
 
 
-async def test_async_start_dispatch(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
-) -> None:
+async def test_async_start_dispatch(coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient) -> None:
     registers = _dispatch_registers()
     registers[HOLDING_START + 1] = 5
     coordinator.data = coordinator._snapshot({}, registers)
@@ -283,7 +279,7 @@ async def test_async_start_dispatch(
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_start_dispatch()
 
-    mock_register_service.write.assert_awaited_once_with([RegisterWrite(HOLDING_START, (1, 5, 0, 0, 0))])
+    assert api_client.at_command_frames == [build_write_registers_frame(HOLDING_START, (1, 5, 0, 0, 0))]
     assert coordinator._registers[HOLDING_START] == 1
     assert coordinator.data is not None
     assert coordinator.data.remote_dispatch is not None
@@ -293,17 +289,17 @@ async def test_async_start_dispatch(
 
 
 async def test_async_start_dispatch_requires_failsafe(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     coordinator.data = coordinator._snapshot({}, _dispatch_registers())
 
     with pytest.raises(ValueError, match="failsafe"):
         await coordinator.async_start_dispatch()
 
-    mock_register_service.write.assert_not_awaited()
+    assert api_client.at_command_frames == []
 
 
-async def test_async_stop_dispatch(coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock) -> None:
+async def test_async_stop_dispatch(coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient) -> None:
     registers = _dispatch_registers()
     registers[HOLDING_START] = 1
     registers[HOLDING_START + 1] = 5
@@ -313,7 +309,7 @@ async def test_async_stop_dispatch(coordinator: SolisCloudControlCoordinator, mo
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_stop_dispatch()
 
-    mock_register_service.write.assert_awaited_once_with([RegisterWrite(HOLDING_START, (0, 5, 0, 35, 0))])
+    assert api_client.at_command_frames == [build_write_registers_frame(HOLDING_START, (0, 5, 0, 35, 0))]
     assert coordinator._registers[HOLDING_START] == 0
     assert coordinator.data is not None
     assert coordinator.data.remote_dispatch is not None
@@ -323,14 +319,14 @@ async def test_async_stop_dispatch(coordinator: SolisCloudControlCoordinator, mo
 
 
 async def test_async_update_dispatch_realtime(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     coordinator.data = coordinator._snapshot({}, _dispatch_registers())
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_update_dispatch(lambda dispatch: dispatch.with_realtime_power(1230))
 
-    mock_register_service.write.assert_awaited_once_with([RegisterWrite(44105, (0, 0, 123, 0, 0, 0, 0, 0))])
+    assert api_client.at_command_frames == [build_write_registers_frame(44105, (0, 0, 123, 0, 0, 0, 0, 0))]
     assert coordinator.data is not None
     assert coordinator.data.remote_dispatch is not None
     assert coordinator.data.remote_dispatch.realtime is not None
@@ -339,14 +335,14 @@ async def test_async_update_dispatch_realtime(
 
 
 async def test_async_update_dispatch_period(
-    coordinator: SolisCloudControlCoordinator, mock_register_service: AsyncMock
+    coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     coordinator.data = coordinator._snapshot({}, _dispatch_registers())
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh:
         await coordinator.async_update_dispatch(lambda dispatch: dispatch.with_period_start(6, time(7, 30)))
 
-    mock_register_service.write.assert_awaited_once_with([RegisterWrite(44186, (0, 0x071E, 0, 0, 0, 0, 0, 0, 0, 0, 0))])
+    assert api_client.at_command_frames == [build_write_registers_frame(44186, (0, 0x071E, 0, 0, 0, 0, 0, 0, 0, 0, 0))]
     assert coordinator.data is not None
     assert coordinator.data.remote_dispatch is not None
     assert coordinator.data.remote_dispatch.period(6).start == time(7, 30)
