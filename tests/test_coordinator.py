@@ -39,7 +39,8 @@ async def test_async_update_data(
     data = await coordinator._async_update_data()
 
     assert isinstance(data, SolisCloudControlData)
-    assert data == {cid: f"value_{cid}" for cid in cids}
+    assert data == SolisCloudControlData(cids={cid: f"value_{cid}" for cid in cids})
+    assert data.remote_dispatch is None
 
 
 async def test_async_update_data_api_error(
@@ -64,7 +65,7 @@ async def test_control_success(
     any_old_value = "any_old_value"
     any_initial_value = "initial_value"
 
-    coordinator.data = SolisCloudControlData({any_cid: any_initial_value})
+    coordinator.data = SolisCloudControlData(cids={any_cid: any_initial_value})
 
     with (
         patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh,
@@ -72,7 +73,7 @@ async def test_control_success(
     ):
         await coordinator.control(any_cid, any_value, any_old_value)
 
-        mock_set_updated_data.assert_called_once_with({any_cid: any_value})
+        mock_set_updated_data.assert_called_once_with(SolisCloudControlData(cids={any_cid: any_value}))
         assert_control(api_client, any_cid, any_value, any_old_value)
         mock_request_refresh.assert_called_once()
 
@@ -106,7 +107,7 @@ async def test_control_api_error(
     any_initial_value = "initial_value"
     any_error = "any error"
 
-    coordinator.data = SolisCloudControlData({any_cid: any_initial_value})
+    coordinator.data = SolisCloudControlData(cids={any_cid: any_initial_value})
     api_client.control_error = SolisCloudControlApiError(any_error)
 
     with (
@@ -118,7 +119,7 @@ async def test_control_api_error(
 
         assert str(exc_info.value) == any_error
 
-        mock_set_updated_data.assert_called_once_with({any_cid: any_value})
+        mock_set_updated_data.assert_called_once_with(SolisCloudControlData(cids={any_cid: any_value}))
         assert any_cid not in api_client.cids
         assert api_client.cids_old == {}
         mock_request_refresh.assert_called_once()

@@ -26,6 +26,7 @@ async def test_diagnostics(
 
     assert diagnostics == {
         "inverter_info": expected_inverter_info,
-        "coordinator_data": dict(setup_integration.runtime_data.coordinator.data),
+        "coordinator_data": asdict(setup_integration.runtime_data.coordinator.data),
     }
-    assert diagnostics["coordinator_data"][1] == "any value"
+    assert diagnostics["coordinator_data"]["cids"][1] == "any value"
+    assert diagnostics["coordinator_data"]["remote_dispatch"] is None
