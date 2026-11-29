@@ -482,59 +482,33 @@ class InverterRemoteDispatchPowerLimit:
 
 
 @dataclass(frozen=True)
-class InverterRemoteDispatchRange:
-    min_value: float
-    max_value: float
-    step: float
-
-
-@dataclass(frozen=True)
-class InverterRemoteDispatchFunctions:
-    pv_shutdown: bool = True
-    digital_output: bool = True
-    allow_grid_charge: bool = True
-    off_grid_battery_standby: bool = True
-    battery_reserve: bool = False
-    disable_discharge: bool = False
-    demand_control: bool = False
-    pv_limit: bool = False
-
-
-@dataclass(frozen=True)
-class InverterRemoteDispatchCommandConfig:
-    power: InverterRemoteDispatchRange
-    soc: InverterRemoteDispatchRange
-    reserve_soc: InverterRemoteDispatchRange | None = None
-    pv_limit: InverterRemoteDispatchRange | None = None
-    functions: InverterRemoteDispatchFunctions = field(default_factory=InverterRemoteDispatchFunctions)
-
-
-@dataclass(frozen=True)
 class InverterRemoteDispatchCommand:
-    """Remote Dispatch command configuration; the domain owns the register layout."""
-
-    config: InverterRemoteDispatchCommandConfig | None = None
+    max_power: float = InverterInfo.MAX_EXPORT_POWER_DEFAULT
+    power_step: float = 10
+    soc_min_value: float = 0
+    soc_max_value: float = 100
+    soc_step: float = 1
+    pv_limit_min_value: float = 0
+    pv_limit_max_value: float = 100
+    pv_limit_step: float = 0.01
 
 
 @dataclass(frozen=True)
-class InverterRemoteDispatchPeriod:
+class InverterRemoteDispatchPeriod(InverterRemoteDispatchCommand):
     number: int = 1
-    config: InverterRemoteDispatchCommandConfig | None = None
 
 
 @dataclass(frozen=True)
 class InverterRemoteDispatchPeriods:
-    config: InverterRemoteDispatchCommandConfig | None = None
+    PERIODS_COUNT: ClassVar[int] = 6
+
+    max_power: float = InverterInfo.MAX_EXPORT_POWER_DEFAULT
 
     @property
     def periods(self) -> tuple[InverterRemoteDispatchPeriod, ...]:
-        return (
-            InverterRemoteDispatchPeriod(number=1, config=self.config),
-            InverterRemoteDispatchPeriod(number=2, config=self.config),
-            InverterRemoteDispatchPeriod(number=3, config=self.config),
-            InverterRemoteDispatchPeriod(number=4, config=self.config),
-            InverterRemoteDispatchPeriod(number=5, config=self.config),
-            InverterRemoteDispatchPeriod(number=6, config=self.config),
+        return tuple(
+            InverterRemoteDispatchPeriod(number=number, max_power=self.max_power)
+            for number in range(1, self.PERIODS_COUNT + 1)
         )
 
 
