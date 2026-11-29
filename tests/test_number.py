@@ -12,6 +12,7 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterChargeDischargeSlot,
     InverterExportCalibration,
     InverterGridPeakShavingPower,
+    InverterInfo,
     InverterMaxExportPower,
     InverterMaxOutputPower,
     InverterMpptScanInterval,
@@ -1377,6 +1378,10 @@ class TestMaxExportPowerScaled:
 
 
 class TestRemoteDispatchFailsafe:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
         self,
@@ -1431,6 +1436,10 @@ class TestRemoteDispatchFailsafe:
 
 
 class TestRemoteDispatchPowerLimit:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+
     @pytest.mark.usefixtures("setup_integration")
     async def test_entities_registered(
         self,

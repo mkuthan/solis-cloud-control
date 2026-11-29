@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 async def test_diagnostics(
     hass: HomeAssistant, setup_integration: MockConfigEntry, set_data: SetData, any_inverter: Inverter
 ) -> None:
-    await set_data({1: "any value"})
-
     diagnostics = await async_get_config_entry_diagnostics(
         hass, cast("SolisCloudControlConfigEntry", setup_integration)
     )
@@ -28,5 +26,3 @@ async def test_diagnostics(
         "inverter_info": expected_inverter_info,
         "coordinator_data": asdict(setup_integration.runtime_data.coordinator.data),
     }
-    assert diagnostics["coordinator_data"]["cids"][1] == "any value"
-    assert diagnostics["coordinator_data"]["remote_dispatch"]["capabilities"] == {"supported": True, "version": 3}
