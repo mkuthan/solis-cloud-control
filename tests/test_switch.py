@@ -4,8 +4,7 @@ import pytest
 from homeassistant.const import Platform
 
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
-from custom_components.solis_cloud_control.utils.modbus import build_write_registers_frame
-from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, ensure, get_state
+from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -913,7 +912,7 @@ class TestRemoteDispatchMasterSwitch:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, (1, 5, 0, 0, 0))]
+        assert_registers(api_client, 44100, (1, 5, 0, 0, 0))
 
     async def test_turn_off(
         self,
@@ -931,7 +930,7 @@ class TestRemoteDispatchMasterSwitch:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, (0, 5, 0, 35, 0))]
+        assert_registers(api_client, 44100, (0, 5, 0, 35, 0))
 
     async def test_turn_on_requires_failsafe(
         self,
@@ -947,7 +946,7 @@ class TestRemoteDispatchMasterSwitch:
                 blocking=True,
             )
 
-        assert api_client.at_command_frames == []
+        assert api_client.registers == {}
 
 
 class TestRemoteDispatchLimitEnabledSwitch:
@@ -998,7 +997,7 @@ class TestRemoteDispatchLimitEnabledSwitch:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, (0, 0, switches, 0, 0))]
+        assert_registers(api_client, 44100, (0, 0, switches, 0, 0))
 
     @pytest.mark.parametrize(
         ("entity_key", "switches"),
@@ -1025,4 +1024,4 @@ class TestRemoteDispatchLimitEnabledSwitch:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, (0, 0, switches, 0, 0))]
+        assert_registers(api_client, 44100, (0, 0, switches, 0, 0))

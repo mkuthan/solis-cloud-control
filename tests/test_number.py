@@ -19,8 +19,7 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
 )
-from custom_components.solis_cloud_control.utils.modbus import build_write_registers_frame
-from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, ensure, get_state
+from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1428,7 +1427,7 @@ class TestRemoteDispatchFailsafe:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, (0, 30, 0, 0, 0))]
+        assert_registers(api_client, 44100, (0, 30, 0, 0, 0))
 
 
 class TestRemoteDispatchPowerLimit:
@@ -1492,4 +1491,4 @@ class TestRemoteDispatchPowerLimit:
             blocking=True,
         )
 
-        assert api_client.at_command_frames == [build_write_registers_frame(44100, words)]
+        assert_registers(api_client, 44100, words)

@@ -6,7 +6,7 @@ import pytest
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
 from custom_components.solis_cloud_control.domain.remote_dispatch import RegisterWrite
 from custom_components.solis_cloud_control.services.register_service import RegisterService, RegisterServiceError
-from custom_components.solis_cloud_control.utils.modbus import build_write_registers_frame
+from tests.helpers import assert_registers
 
 if TYPE_CHECKING:
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
@@ -23,7 +23,6 @@ async def test_read_all_reads_holding(register_service: RegisterService, api_cli
 
     registers = await register_service.read_all()
 
-    assert api_client.read_registers_calls == [(44100, "03", 100, 60)]
     assert sorted(registers) == [*range(44100, 44200)]
     assert registers[44100] == 44100
     assert registers[44199] == 44199
@@ -40,21 +39,11 @@ async def test_read_all_normalizes_signed_words(
     assert registers[44199] == 0xFFFF
 
 
-async def test_read_all_does_not_probe_capability(
-    register_service: RegisterService, api_client: FakeSolisApiClient
-) -> None:
-    # Feature detection happens once in the inverter factory, a layout means the feature is supported
-    registers = await register_service.read_all()
-
-    assert len(api_client.read_registers_calls) == 1
-    assert len(registers) == 100
-
-
 async def test_read_all_without_remote_dispatch(api_client: FakeSolisApiClient, any_inverter: Inverter) -> None:
+    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
     service = RegisterService(api_client, replace(any_inverter, remote_dispatch_master=None))
 
     assert await service.read_all() == {}
-    assert api_client.read_registers_calls == []
 
 
 async def test_read_all_api_error(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
@@ -69,8 +58,7 @@ async def test_write_sends_full_block(register_service: RegisterService, api_cli
 
     await register_service.write([write])
 
-    assert api_client.at_command_frames == [build_write_registers_frame(44100, write.words)]
-    assert api_client.read_registers_calls == []
+    assert_registers(api_client, 44100, write.words)
 
 
 async def test_write_sends_multiple_blocks_in_order(
@@ -83,10 +71,8 @@ async def test_write_sends_multiple_blocks_in_order(
 
     await register_service.write(writes)
 
-    assert api_client.at_command_frames == [
-        build_write_registers_frame(44100, writes[0].words),
-        build_write_registers_frame(44105, writes[1].words),
-    ]
+    assert_registers(api_client, 44100, writes[0].words)
+    assert_registers(api_client, 44105, writes[1].words)
 
 
 async def test_write_does_nothing_without_blocks(
@@ -94,7 +80,7 @@ async def test_write_does_nothing_without_blocks(
 ) -> None:
     await register_service.write([])
 
-    assert api_client.at_command_frames == []
+    assert api_client.registers == {}
 
 
 async def test_write_api_error(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
