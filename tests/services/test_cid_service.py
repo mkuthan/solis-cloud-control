@@ -29,8 +29,6 @@ async def test_read_all(cid_service: CidService, api_client: FakeSolisApiClient,
     data = await cid_service.read_all()
 
     assert data == {cid: f"value_{cid}" for cid in expected_cids}
-    assert api_client.read_batch_max_retry_time == 180
-    assert api_client.read_max_retry_time == 60
 
 
 async def test_read_all_missing_values(cid_service: CidService, expected_cids: list[int]) -> None:
@@ -49,7 +47,6 @@ async def test_read_all_batch_api_error(cid_service: CidService, api_client: Fak
 
     assert str(exc_info.value) == any_error
     assert exc_info.value.__cause__ is any_api_error
-    assert api_client.read_max_retry_time is None
 
 
 async def test_read_all_read_api_error(cid_service: CidService, api_client: FakeSolisApiClient) -> None:

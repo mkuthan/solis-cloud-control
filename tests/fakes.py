@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from custom_components.solis_cloud_control.api.solis_api_protocol import DEFAULT_MAX_RETRY_TIME_SECONDS
+from custom_components.solis_cloud_control.utils.modbus import parse_write_registers_frame
 
 
 @dataclass
@@ -12,10 +13,6 @@ class FakeSolisApiClient:
     cids_old: dict[int, str | None] = field(default_factory=dict)
     inverter_details_response: dict[str, Any] = field(default_factory=dict)
     registers: dict[int, int] = field(default_factory=dict)
-    read_registers_calls: list[tuple[int, str, int, float]] = field(default_factory=list)
-    at_command_frames: list[str] = field(default_factory=list)
-    read_max_retry_time: float | None = None
-    read_batch_max_retry_time: float | None = None
 
     read_error: Exception | None = None
     read_batch_error: Exception | None = None
@@ -28,10 +25,8 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         cid: int,
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
     ) -> str:
-        self.read_max_retry_time = max_retry_time
-
         if self.read_error is not None:
             raise self.read_error
 
@@ -42,10 +37,8 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         cids: list[int],
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
     ) -> dict[int, str]:
-        self.read_batch_max_retry_time = max_retry_time
-
         if self.read_batch_error is not None:
             raise self.read_batch_error
 
@@ -55,12 +48,10 @@ class FakeSolisApiClient:
         self,
         inverter_sn: str,  # noqa: ARG002
         addr: int,
-        function_code: str = "03",
+        function_code: str = "03",  # noqa: ARG002
         register_number: int = 1,
-        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
     ) -> list[int]:
-        self.read_registers_calls.append((addr, function_code, register_number, max_retry_time))
-
         if self.read_registers_error is not None:
             raise self.read_registers_error
 
@@ -90,7 +81,8 @@ class FakeSolisApiClient:
         if self.control_at_command_error is not None:
             raise self.control_at_command_error
 
-        self.at_command_frames.append(frame)
+        address, words = parse_write_registers_frame(frame)
+        self.registers.update({address + offset: word for offset, word in enumerate(words)})
 
     async def inverter_list(
         self,

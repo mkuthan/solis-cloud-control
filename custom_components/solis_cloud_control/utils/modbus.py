@@ -33,6 +33,14 @@ def build_write_registers_frame(address: int, words: Sequence[int], slave: int =
     return frame.hex(" ").upper()
 
 
+def parse_write_registers_frame(frame: str) -> tuple[int, list[int]]:
+    raw = bytes.fromhex(frame)
+    address = int.from_bytes(raw[2:4], "big")
+    count = int.from_bytes(raw[4:6], "big")
+    words = [int.from_bytes(raw[7 + 2 * i : 9 + 2 * i], "big") for i in range(count)]
+    return address, words
+
+
 def _crc16_modbus(payload: bytes | bytearray) -> int:
     crc = 0xFFFF
     for byte in payload:
