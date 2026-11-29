@@ -30,12 +30,21 @@ from custom_components.solis_cloud_control.inverters.inverter import (
 )
 
 if TYPE_CHECKING:
-    from custom_components.solis_cloud_control.api.solis_api import SolisCloudControlApiClient
+    from custom_components.solis_cloud_control.api.solis_api_protocol import SolisCloudControlApiProtocol
 
 _MAX_RETRY_TIME_SECONDS = 60
 
 
-async def create_inverter_info(api_client: SolisCloudControlApiClient, inverter_sn: str) -> InverterInfo:
+async def create_inverter(api_client: SolisCloudControlApiProtocol, inverter_sn: str) -> Inverter:
+    inverter_info = await _create_inverter_info(api_client, inverter_sn)
+
+    if inverter_info.is_string_inverter:
+        return _create_string_inverter(inverter_info)
+    else:
+        return _create_hybrid_inverter(inverter_info)
+
+
+async def _create_inverter_info(api_client: SolisCloudControlApiProtocol, inverter_sn: str) -> InverterInfo:
     inverter_details = await api_client.inverter_details(inverter_sn, _MAX_RETRY_TIME_SECONDS)
 
     inverter_info = InverterInfo(
@@ -59,13 +68,6 @@ async def create_inverter_info(api_client: SolisCloudControlApiClient, inverter_
         inverter_info = replace(inverter_info, tou_v2_mode=tou_v2_mode)
 
     return inverter_info
-
-
-def create_inverter(inverter_info: InverterInfo) -> Inverter:
-    if inverter_info.is_string_inverter:
-        return _create_string_inverter(inverter_info)
-    else:
-        return _create_hybrid_inverter(inverter_info)
 
 
 def _get_inverter_detail(inverter_details: dict, field: str) -> str | None:

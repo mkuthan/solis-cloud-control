@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-    from custom_components.solis_cloud_control.api.solis_api import SolisCloudControlApiClient
+    from custom_components.solis_cloud_control.api.solis_api_protocol import SolisCloudControlApiProtocol
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
         self,
         hass: HomeAssistant,
         config_entry: ConfigEntry,
-        api_client: SolisCloudControlApiClient,
+        api_client: SolisCloudControlApiProtocol,
         inverter: Inverter,
     ) -> None:
         super().__init__(

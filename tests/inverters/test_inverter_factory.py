@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,23 +30,21 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterStorageMode,
     InverterTime,
 )
-from custom_components.solis_cloud_control.inverters.inverter_factory import (
-    create_inverter,
-    create_inverter_info,
-)
+from custom_components.solis_cloud_control.inverters.inverter_factory import create_inverter
 from tests.helpers import ensure
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
+    from tests.fakes import FakeSolisApiClient
+
+INVERTER_SN = "any serial number"
 
 
-@pytest.mark.asyncio
-async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {
+async def test_create_inverter_info(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {
         "model": "any model",
         "version": "any version",
         "machine": "any machine",
-        "energyStorageControl": "1",  # Tou V2 mode is enabled
+        "energyStorageControl": "any storage control",
         "smartSupport": "any smart support",
         "generatorSupport": "any generator support",
         "collectorModel": "any collector model",
@@ -57,16 +54,13 @@ async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
         "parallelBattery": "any parallel battery",
     }
 
-    mock_api_client.read.return_value = "any tou v2 mode"
+    result = (await create_inverter(api_client, INVERTER_SN)).info
 
-    inverter_sn = "any serial number"
-    result = await create_inverter_info(mock_api_client, inverter_sn)
-
-    assert result.serial_number == inverter_sn
+    assert result.serial_number == INVERTER_SN
     assert result.model == "any model"
     assert result.version == "any version"
     assert result.machine == "any machine"
-    assert result.energy_storage_control == "1"
+    assert result.energy_storage_control == "any storage control"
     assert result.smart_support == "any smart support"
     assert result.generator_support == "any generator support"
     assert result.collector_model == "any collector model"
@@ -74,18 +68,13 @@ async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
     assert result.power_unit == "any power str"
     assert result.parallel_number == "any parallel number"
     assert result.parallel_battery == "any parallel battery"
-    assert result.tou_v2_mode == "any tou v2 mode"
+    assert result.tou_v2_mode is None
 
 
-@pytest.mark.asyncio
-async def test_create_inverter_info_missing_fields(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {}
-    mock_api_client.read.return_value = None
-    inverter_sn = "any serial number"
+async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClient) -> None:
+    result = (await create_inverter(api_client, INVERTER_SN)).info
 
-    result = await create_inverter_info(mock_api_client, inverter_sn)
-
-    assert result.serial_number == inverter_sn
+    assert result.serial_number == INVERTER_SN
     assert result.model is None
     assert result.version is None
     assert result.machine is None
@@ -98,38 +87,20 @@ async def test_create_inverter_info_missing_fields(mock_api_client: AsyncMock) -
     assert result.tou_v2_mode is None
 
 
-@pytest.mark.asyncio
-async def test_create_inverter_info_tou_v2_read_error(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {"energyStorageControl": "1"}
-    mock_api_client.read.side_effect = SolisCloudControlApiError("any error")
-    inverter_sn = "any serial number"
+async def test_create_inverter_details_error(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_error = SolisCloudControlApiError("any error")
 
     with pytest.raises(SolisCloudControlApiError):
-        await create_inverter_info(mock_api_client, inverter_sn)
+        await create_inverter(api_client, INVERTER_SN)
 
 
-@pytest.mark.asyncio
-async def test_create_inverter_info_string_inverter(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {
-        "energyStorageControl": "0",
-    }
-    inverter_sn = "any serial number"
+async def test_create_string_inverter(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "0"}
 
-    result = await create_inverter_info(mock_api_client, inverter_sn)
-
-    assert result.serial_number == inverter_sn
-    assert result.energy_storage_control == "0"
-    assert result.tou_v2_mode is None
-
-    mock_api_client.read.assert_not_called()
-
-
-def test_create_string_inverter(any_inverter_info: InverterInfo) -> None:
-    inverter_info = replace(any_inverter_info, energy_storage_control="0")
-    result = create_inverter(inverter_info)
+    result = await create_inverter(api_client, INVERTER_SN)
 
     expected = Inverter(
-        info=inverter_info,
+        info=result.info,
         on_off=InverterOnOff(on_cid=48, off_cid=53),
         time=InverterTime(cid=18),
         power_limit=InverterPowerLimit(),
@@ -138,12 +109,13 @@ def test_create_string_inverter(any_inverter_info: InverterInfo) -> None:
     assert result == expected
 
 
-def test_create_hybrid_inverter(any_inverter_info: InverterInfo) -> None:
-    inverter_info = replace(any_inverter_info, energy_storage_control="1")
-    result = create_inverter(inverter_info)
+async def test_create_hybrid_inverter(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+
+    result = await create_inverter(api_client, INVERTER_SN)
 
     expected = Inverter(
-        info=inverter_info,
+        info=result.info,
         on_off=InverterOnOff(),
         time=InverterTime(),
         storage_mode=InverterStorageMode(),
@@ -171,34 +143,50 @@ def test_create_hybrid_inverter(any_inverter_info: InverterInfo) -> None:
     assert result == expected
 
 
-def test_create_hybrid_inverter_tou_v2_enabled(any_inverter_info: InverterInfo) -> None:
-    inverter_info = replace(any_inverter_info, energy_storage_control="1", tou_v2_mode=InverterInfo.TOU_V2_MODE)
-    result = create_inverter(inverter_info)
+async def test_create_hybrid_inverter_tou_v2_enabled(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.cids[6798] = InverterInfo.TOU_V2_MODE
+
+    result = await create_inverter(api_client, INVERTER_SN)
 
     assert result.charge_discharge_slots == InverterChargeDischargeSlots()
     assert result.charge_discharge_settings is None
 
 
-def test_create_hybrid_inverter_max_export_power(any_inverter_info: InverterInfo) -> None:
-    inverter_info = replace(
-        any_inverter_info, energy_storage_control="1", power="10", power_unit="kW", parallel_number="2.0"
-    )
-    result = create_inverter(inverter_info)
+async def test_create_inverter_tou_v2_read_error(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.read_error = SolisCloudControlApiError("any error")
+
+    with pytest.raises(SolisCloudControlApiError):
+        await create_inverter(api_client, INVERTER_SN)
+
+
+async def test_create_hybrid_inverter_max_export_power(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {
+        "energyStorageControl": "1",
+        "power": "10",
+        "powerStr": "kW",
+        "parallelNumber": "2.0",
+    }
+
+    result = await create_inverter(api_client, INVERTER_SN)
 
     assert ensure(result.max_export_power).max_value == 2 * 10_000
 
 
 @pytest.mark.parametrize("model", ["3105", "3173", "3315", "3316", "3331", "3332", "4104", "5305"])
-def test_create_hybrid_inverter_max_export_power_scale(any_inverter_info: InverterInfo, model: str) -> None:
-    inverter_info = replace(any_inverter_info, energy_storage_control="1", model=model)
-    result = create_inverter(inverter_info)
+async def test_create_hybrid_inverter_max_export_power_scale(api_client: FakeSolisApiClient, model: str) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1", "model": model}
+
+    result = await create_inverter(api_client, INVERTER_SN)
 
     assert ensure(result.max_export_power).scale == 0.01
 
 
-def test_create_hybrid_inverter_battery_max_current(any_inverter_info: InverterInfo) -> None:
-    inverter_info = replace(any_inverter_info, energy_storage_control="1", parallel_battery="2.0")
-    result = create_inverter(inverter_info)
+async def test_create_hybrid_inverter_battery_max_current(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1", "parallelBattery": "2.0"}
+
+    result = await create_inverter(api_client, INVERTER_SN)
 
     assert ensure(result.battery_max_charge_current).parallel_battery_count == 3
     assert ensure(result.battery_max_discharge_current).parallel_battery_count == 3

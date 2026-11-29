@@ -7,11 +7,10 @@ from homeassistant.const import Platform
 from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
-
     from homeassistant.core import HomeAssistant
 
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
@@ -85,7 +84,7 @@ class TestInverterTimeEntity:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         inverter_time_entity_id: str,
         value: str,
@@ -102,4 +101,4 @@ class TestInverterTimeEntity:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, ensure(any_inverter.time).cid, expected)
+        assert_control(api_client, ensure(any_inverter.time).cid, expected)

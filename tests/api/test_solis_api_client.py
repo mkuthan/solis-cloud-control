@@ -5,7 +5,7 @@ import pytest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient
 
-from custom_components.solis_cloud_control.api.solis_api import SolisCloudControlApiClient
+from custom_components.solis_cloud_control.api.solis_api_client import SolisCloudControlApiClient
 from custom_components.solis_cloud_control.api.solis_api_error import (
     SolisCloudControlApiError,
     SolisCloudControlPermanentApiError,
