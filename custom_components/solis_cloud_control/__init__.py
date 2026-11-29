@@ -7,7 +7,7 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.solis_cloud_control.api.solis_api import SolisCloudControlApiClient
+from custom_components.solis_cloud_control.api.solis_api_client import SolisCloudControlApiClient
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
 from custom_components.solis_cloud_control.const import API_BASE_URL, CONF_INVERTER_SN
 from custom_components.solis_cloud_control.coordinator import SolisCloudControlCoordinator
@@ -34,14 +34,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: SolisCloudControl
     api_token = config_entry.data[CONF_API_TOKEN]
     inverter_sn = config_entry.data[CONF_INVERTER_SN]
 
-    # create api client
     api_client = _create_api_client(hass, api_key, api_token)
 
-    # create inverter
     try:
         inverter_info = await create_inverter_info(api_client, inverter_sn)
     except SolisCloudControlApiError as error:
         raise ConfigEntryNotReady(f"Unable to read inverter info for '{inverter_sn}': {error}") from error
+
     inverter = create_inverter(inverter_info)
 
     # register the inverter in the device registry

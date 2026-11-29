@@ -38,12 +38,12 @@ from custom_components.solis_cloud_control.inverters.inverter_factory import (
 from tests.helpers import ensure
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.mark.asyncio
-async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {
+async def test_create_inverter_info(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {
         "model": "any model",
         "version": "any version",
         "machine": "any machine",
@@ -57,10 +57,10 @@ async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
         "parallelBattery": "any parallel battery",
     }
 
-    mock_api_client.read.return_value = "any tou v2 mode"
+    api_client.cids[6798] = "any tou v2 mode"
 
     inverter_sn = "any serial number"
-    result = await create_inverter_info(mock_api_client, inverter_sn)
+    result = await create_inverter_info(api_client, inverter_sn)
 
     assert result.serial_number == inverter_sn
     assert result.model == "any model"
@@ -78,12 +78,10 @@ async def test_create_inverter_info(mock_api_client: AsyncMock) -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_inverter_info_missing_fields(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {}
-    mock_api_client.read.return_value = None
+async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClient) -> None:
     inverter_sn = "any serial number"
 
-    result = await create_inverter_info(mock_api_client, inverter_sn)
+    result = await create_inverter_info(api_client, inverter_sn)
 
     assert result.serial_number == inverter_sn
     assert result.model is None
@@ -99,29 +97,29 @@ async def test_create_inverter_info_missing_fields(mock_api_client: AsyncMock) -
 
 
 @pytest.mark.asyncio
-async def test_create_inverter_info_tou_v2_read_error(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {"energyStorageControl": "1"}
-    mock_api_client.read.side_effect = SolisCloudControlApiError("any error")
+async def test_create_inverter_info_tou_v2_read_error(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.read_error = SolisCloudControlApiError("any error")
     inverter_sn = "any serial number"
 
     with pytest.raises(SolisCloudControlApiError):
-        await create_inverter_info(mock_api_client, inverter_sn)
+        await create_inverter_info(api_client, inverter_sn)
 
 
 @pytest.mark.asyncio
-async def test_create_inverter_info_string_inverter(mock_api_client: AsyncMock) -> None:
-    mock_api_client.inverter_details.return_value = {
+async def test_create_inverter_info_string_inverter(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {
         "energyStorageControl": "0",
     }
+    # A string inverter has no tou v2 mode to read, so any read is a test failure
+    api_client.read_error = SolisCloudControlApiError("read must not be called")
     inverter_sn = "any serial number"
 
-    result = await create_inverter_info(mock_api_client, inverter_sn)
+    result = await create_inverter_info(api_client, inverter_sn)
 
     assert result.serial_number == inverter_sn
     assert result.energy_storage_control == "0"
     assert result.tou_v2_mode is None
-
-    mock_api_client.read.assert_not_called()
 
 
 def test_create_string_inverter(any_inverter_info: InverterInfo) -> None:

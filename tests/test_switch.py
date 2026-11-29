@@ -7,11 +7,10 @@ from custom_components.solis_cloud_control.domain.storage_mode import StorageMod
 from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
-
     from homeassistant.core import HomeAssistant
 
     from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterChargeDischargeSlots
+    from tests.fakes import FakeSolisApiClient
 
 
 def _slot_data(slots: InverterChargeDischargeSlots) -> dict[int, str]:
@@ -128,7 +127,7 @@ class TestOnOffSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         inverter_on_off_entity_id: str,
     ) -> None:
@@ -148,13 +147,13 @@ class TestOnOffSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, on_cid, ensure(any_inverter.on_off).on_value)
+        assert_control(api_client, on_cid, ensure(any_inverter.on_off).on_value)
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         inverter_on_off_entity_id: str,
     ) -> None:
@@ -174,7 +173,7 @@ class TestOnOffSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, off_cid, ensure(any_inverter.on_off).off_value)
+        assert_control(api_client, off_cid, ensure(any_inverter.on_off).off_value)
 
 
 class TestAllowExportSwitch:
@@ -214,7 +213,7 @@ class TestAllowExportSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         allow_export_entity_id: str,
     ) -> None:
@@ -228,13 +227,13 @@ class TestAllowExportSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "0", ensure(any_inverter.allow_export).off_value)
+        assert_control(api_client, cid, "0", ensure(any_inverter.allow_export).off_value)
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         allow_export_entity_id: str,
     ) -> None:
@@ -248,7 +247,7 @@ class TestAllowExportSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "1", ensure(any_inverter.allow_export).on_value)
+        assert_control(api_client, cid, "1", ensure(any_inverter.allow_export).on_value)
 
 
 class TestSlotV2Switch:
@@ -304,7 +303,7 @@ class TestSlotV2Switch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_switch_entity_id: str,
     ) -> None:
@@ -325,13 +324,13 @@ class TestSlotV2Switch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "1", "0")
+        assert_control(api_client, cid, "1", "0")
 
     async def test_charge_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_switch_entity_id: str,
     ) -> None:
@@ -352,7 +351,7 @@ class TestSlotV2Switch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "0", "1")
+        assert_control(api_client, cid, "0", "1")
 
     @pytest.mark.parametrize(
         ("service", "initial_value", "new_value"),
@@ -365,7 +364,7 @@ class TestSlotV2Switch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_switch_entity_id: str,
         service: str,
@@ -389,15 +388,13 @@ class TestSlotV2Switch:
         )
 
         # old_value is a bitfield of all slot switches, so it must carry the target slot's own bit
-        assert_control(
-            mock_api_client, any_inverter, cid, new_value, str(int(initial_value) << slots.bit_discharge_slot1)
-        )
+        assert_control(api_client, cid, new_value, str(int(initial_value) << slots.bit_discharge_slot1))
 
     async def test_old_value_combines_other_slots(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_switch_entity_id: str,
     ) -> None:
@@ -418,8 +415,7 @@ class TestSlotV2Switch:
         )
 
         assert_control(
-            mock_api_client,
-            any_inverter,
+            api_client,
             slots.discharge_slot1.switch_cid,
             "1",
             str(1 << slots.bit_charge_slot1 | 1 << slots.bit_discharge_slot2),
@@ -464,7 +460,7 @@ class TestBatteryReserveSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         battery_reserve_entity_id: str,
     ) -> None:
@@ -479,13 +475,13 @@ class TestBatteryReserveSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(1 << bit))
+        assert_control(api_client, cid, str(1 << bit))
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         battery_reserve_entity_id: str,
     ) -> None:
@@ -500,13 +496,13 @@ class TestBatteryReserveSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(0))
+        assert_control(api_client, cid, str(0))
 
     async def test_turn_on_off_invalid_initial(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         battery_reserve_entity_id: str,
     ) -> None:
@@ -520,7 +516,7 @@ class TestBatteryReserveSwitch:
                 blocking=True,
             )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}
 
 
 class TestAllowGridChargingSwitch:
@@ -560,7 +556,7 @@ class TestAllowGridChargingSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         allow_grid_charging_entity_id: str,
     ) -> None:
@@ -575,13 +571,13 @@ class TestAllowGridChargingSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(1 << bit))
+        assert_control(api_client, cid, str(1 << bit))
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         allow_grid_charging_entity_id: str,
     ) -> None:
@@ -596,13 +592,13 @@ class TestAllowGridChargingSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(0))
+        assert_control(api_client, cid, str(0))
 
     async def test_turn_on_off_invalid_initial(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         allow_grid_charging_entity_id: str,
     ) -> None:
@@ -616,7 +612,7 @@ class TestAllowGridChargingSwitch:
                 blocking=True,
             )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}
 
 
 class TestTimeOfUseSwitch:
@@ -656,7 +652,7 @@ class TestTimeOfUseSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         time_of_use_entity_id: str,
     ) -> None:
@@ -671,13 +667,13 @@ class TestTimeOfUseSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(1 << bit))
+        assert_control(api_client, cid, str(1 << bit))
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         time_of_use_entity_id: str,
     ) -> None:
@@ -692,13 +688,13 @@ class TestTimeOfUseSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, str(0))
+        assert_control(api_client, cid, str(0))
 
     async def test_turn_on_off_invalid_initial(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         time_of_use_entity_id: str,
     ) -> None:
@@ -712,7 +708,7 @@ class TestTimeOfUseSwitch:
                 blocking=True,
             )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}
 
 
 class TestMpptScanningSwitch:
@@ -752,7 +748,7 @@ class TestMpptScanningSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         mppt_scanning_entity_id: str,
     ) -> None:
@@ -766,13 +762,13 @@ class TestMpptScanningSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "1", ensure(any_inverter.mppt_scanning).off_value)
+        assert_control(api_client, cid, "1", ensure(any_inverter.mppt_scanning).off_value)
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         mppt_scanning_entity_id: str,
     ) -> None:
@@ -786,7 +782,7 @@ class TestMpptScanningSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "0", ensure(any_inverter.mppt_scanning).on_value)
+        assert_control(api_client, cid, "0", ensure(any_inverter.mppt_scanning).on_value)
 
 
 class TestGridPeakShavingSwitch:
@@ -826,7 +822,7 @@ class TestGridPeakShavingSwitch:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         grid_peak_shaving_entity_id: str,
     ) -> None:
@@ -840,13 +836,13 @@ class TestGridPeakShavingSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "1", "0")
+        assert_control(api_client, cid, "1", "0")
 
     async def test_turn_off(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         grid_peak_shaving_entity_id: str,
     ) -> None:
@@ -860,4 +856,4 @@ class TestGridPeakShavingSwitch:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "0", "1")
+        assert_control(api_client, cid, "0", "1")

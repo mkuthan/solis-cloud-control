@@ -36,6 +36,7 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterStorageMode,
     InverterTime,
 )
+from tests.fakes import FakeSolisApiClient
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
@@ -58,8 +59,8 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> Generat
 
 
 @pytest.fixture
-def mock_api_client() -> AsyncMock:
-    return AsyncMock()
+def api_client() -> FakeSolisApiClient:
+    return FakeSolisApiClient()
 
 
 @pytest.fixture
@@ -141,10 +142,10 @@ def any_inverter(any_inverter_info: InverterInfo) -> Inverter:
 
 
 @pytest.fixture
-def integration_patches(mock_api_client: AsyncMock, any_inverter: Inverter) -> Generator[None]:
+def integration_patches(api_client: FakeSolisApiClient, any_inverter: Inverter) -> Generator[None]:
     with patch.multiple(
         "custom_components.solis_cloud_control",
-        _create_api_client=Mock(return_value=mock_api_client),
+        _create_api_client=Mock(return_value=api_client),
         create_inverter_info=AsyncMock(return_value=any_inverter.info),
         create_inverter=Mock(return_value=any_inverter),
     ):
@@ -154,13 +155,9 @@ def integration_patches(mock_api_client: AsyncMock, any_inverter: Inverter) -> G
 @pytest.fixture
 async def setup_integration(
     hass: HomeAssistant,
-    mock_api_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     integration_patches: None,  # noqa: ARG001
 ) -> AsyncGenerator[MockConfigEntry]:
-    mock_api_client.read_batch.return_value = {}
-    mock_api_client.read.return_value = None
-
     with patch("homeassistant.helpers.entity.Entity.entity_registry_enabled_default", new=True):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()

@@ -1,6 +1,6 @@
 from collections import Counter
 from typing import TYPE_CHECKING, Protocol, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from custom_components.solis_cloud_control.data import SolisCloudControlConfigEntry
+    from tests.fakes import FakeSolisApiClient
 
 
 class CreateConfigEntry(Protocol):
@@ -32,15 +33,15 @@ class CreateConfigEntry(Protocol):
 
 async def test_async_setup_entry(
     hass: HomeAssistant,
-    mock_api_client: AsyncMock,
+    api_client: FakeSolisApiClient,
     mock_config_entry: MockConfigEntry,
     any_inverter: Inverter,
     integration_patches: None,
 ) -> None:
-    read_batch_cids = dict.fromkeys(any_inverter.read_batch_cids, "0")
+    api_client.cids = dict.fromkeys(any_inverter.read_batch_cids, "0")
 
     for cid in [ensure(any_inverter.on_off).on_cid, ensure(any_inverter.on_off).off_cid]:
-        read_batch_cids[cid] = "190"
+        api_client.cids[cid] = "190"
 
     for cid in [
         ensure(any_inverter.charge_discharge_slots).charge_slot1.time_cid,
@@ -56,15 +57,11 @@ async def test_async_setup_entry(
         ensure(any_inverter.charge_discharge_slots).discharge_slot5.time_cid,
         ensure(any_inverter.charge_discharge_slots).discharge_slot6.time_cid,
     ]:
-        read_batch_cids[cid] = "00:00-00:00"
-
-    mock_api_client.read_batch.return_value = read_batch_cids
+        api_client.cids[cid] = "00:00-00:00"
 
     charge_discharge_settings = "0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00"
 
-    mock_api_client.read.side_effect = lambda inverter_sn, cid, max_retry_time: (  # noqa: ARG005
-        charge_discharge_settings if cid == 103 else None
-    )
+    api_client.cids[103] = charge_discharge_settings
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -72,12 +69,12 @@ async def test_async_setup_entry(
     # check if the config entry is loaded
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    # coordinator.async_config_entry_first_refresh()
-    assert mock_api_client.read_batch.called
-
     assert hasattr(mock_config_entry, "runtime_data")
     assert mock_config_entry.runtime_data.coordinator is not None
     assert mock_config_entry.runtime_data.inverter is not None
+
+    # coordinator.async_config_entry_first_refresh()
+    assert mock_config_entry.runtime_data.coordinator.data == api_client.cids
 
     # check device registration
     device_registry = dr.async_get(hass)
@@ -114,14 +111,17 @@ async def test_async_setup_entry(
 
 
 async def test_async_setup_entry_undefined_inverter(
-    hass: HomeAssistant, mock_api_client: AsyncMock, mock_config_entry: MockConfigEntry, any_inverter_info: InverterInfo
+    hass: HomeAssistant,
+    api_client: FakeSolisApiClient,
+    mock_config_entry: MockConfigEntry,
+    any_inverter_info: InverterInfo,
 ) -> None:
     undefined_inverter = Inverter(info=any_inverter_info)
 
     with (
         patch(
             "custom_components.solis_cloud_control._create_api_client",
-            return_value=mock_api_client,
+            return_value=api_client,
         ),
         patch(
             "custom_components.solis_cloud_control.create_inverter_info",
@@ -143,13 +143,13 @@ async def test_async_setup_entry_undefined_inverter(
 
 async def test_async_setup_entry_inverter_info_api_error(
     hass: HomeAssistant,
-    mock_api_client: AsyncMock,
+    api_client: FakeSolisApiClient,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     with (
         patch(
             "custom_components.solis_cloud_control._create_api_client",
-            return_value=mock_api_client,
+            return_value=api_client,
         ),
         patch(
             "custom_components.solis_cloud_control.create_inverter_info",

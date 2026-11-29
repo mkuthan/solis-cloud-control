@@ -7,11 +7,10 @@ from custom_components.solis_cloud_control.domain.storage_mode import StorageMod
 from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
-
     from homeassistant.core import HomeAssistant
 
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
@@ -86,7 +85,7 @@ class TestStorageModeSelectIntegration:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         storage_mode_entity_id: str,
         mode: str,
@@ -102,7 +101,7 @@ class TestStorageModeSelectIntegration:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize(
         ("initial_mode", "expected_value"),
@@ -123,7 +122,7 @@ class TestStorageModeSelectIntegration:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         storage_mode_entity_id: str,
         initial_mode: str,
@@ -139,7 +138,7 @@ class TestStorageModeSelectIntegration:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize(
         "initial_value",
@@ -152,7 +151,7 @@ class TestStorageModeSelectIntegration:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         storage_mode_entity_id: str,
         initial_value: None | str,
@@ -167,4 +166,4 @@ class TestStorageModeSelectIntegration:
             blocking=True,
         )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}

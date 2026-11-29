@@ -30,12 +30,12 @@ from custom_components.solis_cloud_control.inverters.inverter import (
 )
 
 if TYPE_CHECKING:
-    from custom_components.solis_cloud_control.api.solis_api import SolisCloudControlApiClient
+    from custom_components.solis_cloud_control.api.solis_api_protocol import SolisCloudControlApiProtocol
 
 _MAX_RETRY_TIME_SECONDS = 60
 
 
-async def create_inverter_info(api_client: SolisCloudControlApiClient, inverter_sn: str) -> InverterInfo:
+async def create_inverter_info(api_client: SolisCloudControlApiProtocol, inverter_sn: str) -> InverterInfo:
     inverter_details = await api_client.inverter_details(inverter_sn, _MAX_RETRY_TIME_SECONDS)
 
     inverter_info = InverterInfo(

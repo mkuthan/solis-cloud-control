@@ -13,70 +13,51 @@ if TYPE_CHECKING:
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
 def coordinator(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_api_client: AsyncMock, any_inverter: Inverter
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, api_client: FakeSolisApiClient, any_inverter: Inverter
 ) -> SolisCloudControlCoordinator:
     return SolisCloudControlCoordinator(
         hass=hass,
         config_entry=mock_config_entry,
-        api_client=mock_api_client,
+        api_client=api_client,
         inverter=any_inverter,
     )
 
 
 async def test_async_update_data(
-    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, mock_api_client: AsyncMock, any_inverter: Inverter
+    hass: HomeAssistant,
+    coordinator: SolisCloudControlCoordinator,
+    api_client: FakeSolisApiClient,
+    any_inverter: Inverter,
 ) -> None:
-    read_batch_cids = any_inverter.read_batch_cids
-    read_cids = any_inverter.read_cids
-
-    read_batch_data = {cid: f"value_{cid}" for cid in read_batch_cids}
-    mock_api_client.read_batch.return_value = read_batch_data
-
-    for read_cid in read_cids:
-        mock_api_client.read.side_effect = lambda serial_number, read_cid, **kwargs: f"value_{read_cid}"  # noqa: ARG005
+    api_client.cids = {cid: f"value_{cid}" for cid in any_inverter.all_cids}
 
     data = await coordinator._async_update_data()
-
-    mock_api_client.read_batch.assert_called_once_with(
-        any_inverter.info.serial_number,
-        read_batch_cids,
-        max_retry_time=180,
-    )
-
-    for read_cid in read_cids:
-        mock_api_client.read.assert_called_once_with(
-            any_inverter.info.serial_number,
-            read_cid,
-            max_retry_time=60,
-        )
 
     assert data == {cid: f"value_{cid}" for cid in any_inverter.all_cids}
 
 
 async def test_async_update_data_api_error(
-    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, mock_api_client: AsyncMock
+    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     any_error = "any error"
-    mock_api_client.read_batch.side_effect = SolisCloudControlApiError(any_error)
+    api_client.read_batch_error = SolisCloudControlApiError(any_error)
 
     with pytest.raises(UpdateFailed) as exc_info:
         await coordinator._async_update_data()
 
     assert str(exc_info.value) == any_error
 
-    mock_api_client.read_batch.assert_called_once_with(
-        coordinator._inverter.info.serial_number,
-        coordinator._inverter.read_batch_cids,
-        max_retry_time=180,
-    )
-
 
 async def test_control_success(
-    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, mock_api_client: AsyncMock, any_inverter: Inverter
+    hass: HomeAssistant,
+    coordinator: SolisCloudControlCoordinator,
+    api_client: FakeSolisApiClient,
+    any_inverter: Inverter,
 ) -> None:
     any_cid = 123
     any_value = "any_value"
@@ -84,8 +65,6 @@ async def test_control_success(
     any_initial_value = "initial_value"
 
     coordinator.data = SolisCloudControlData({any_cid: any_initial_value})
-
-    mock_api_client.control.return_value = None
 
     with (
         patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh,
@@ -94,18 +73,19 @@ async def test_control_success(
         await coordinator.control(any_cid, any_value, any_old_value)
 
         mock_set_updated_data.assert_called_once_with({any_cid: any_value})
-        assert_control(mock_api_client, any_inverter, any_cid, any_value, any_old_value)
+        assert_control(api_client, any_cid, any_value, any_old_value)
         mock_request_refresh.assert_called_once()
 
 
 async def test_control_success_without_data(
-    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, mock_api_client: AsyncMock, any_inverter: Inverter
+    hass: HomeAssistant,
+    coordinator: SolisCloudControlCoordinator,
+    api_client: FakeSolisApiClient,
+    any_inverter: Inverter,
 ) -> None:
     any_cid = 123
     any_value = "any_value"
     any_old_value = "any_old_value"
-
-    mock_api_client.control.return_value = None
 
     with (
         patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh,
@@ -114,12 +94,12 @@ async def test_control_success_without_data(
         await coordinator.control(any_cid, any_value, any_old_value)
 
         mock_set_updated_data.assert_not_called()
-        assert_control(mock_api_client, any_inverter, any_cid, any_value, any_old_value)
+        assert_control(api_client, any_cid, any_value, any_old_value)
         mock_request_refresh.assert_called_once()
 
 
 async def test_control_api_error(
-    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, mock_api_client: AsyncMock
+    hass: HomeAssistant, coordinator: SolisCloudControlCoordinator, api_client: FakeSolisApiClient
 ) -> None:
     any_cid = 123
     any_value = "any_value"
@@ -128,8 +108,7 @@ async def test_control_api_error(
     any_error = "any error"
 
     coordinator.data = SolisCloudControlData({any_cid: any_initial_value})
-
-    mock_api_client.control.side_effect = SolisCloudControlApiError(any_error)
+    api_client.control_error = SolisCloudControlApiError(any_error)
 
     with (
         patch.object(coordinator, "async_request_refresh", AsyncMock()) as mock_request_refresh,
@@ -141,5 +120,6 @@ async def test_control_api_error(
         assert str(exc_info.value) == any_error
 
         mock_set_updated_data.assert_called_once_with({any_cid: any_value})
-        assert_control(mock_api_client, coordinator._inverter, any_cid, any_value, any_old_value)
+        assert any_cid not in api_client.cids
+        assert api_client.cids_old == {}
         mock_request_refresh.assert_called_once()

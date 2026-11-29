@@ -7,11 +7,10 @@ from custom_components.solis_cloud_control.text import TimeSlotV1Text, TimeSlotV
 from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
-
     from homeassistant.core import HomeAssistant
 
     from custom_components.solis_cloud_control.inverters.inverter import Inverter
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
@@ -123,7 +122,7 @@ class TestTimeSlotV1Text:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_v1_entity_id: str,
         initial_value: str,
@@ -139,7 +138,7 @@ class TestTimeSlotV1Text:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize(
         ("initial_value", "expected_value"),
@@ -158,7 +157,7 @@ class TestTimeSlotV1Text:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_v1_entity_id: str,
         initial_value: str,
@@ -174,14 +173,14 @@ class TestTimeSlotV1Text:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize("initial_value", ["invalid format", None])
     async def test_async_set_value_invalid_initial(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_v1_entity_id: str,
         initial_value: None | str,
@@ -196,7 +195,7 @@ class TestTimeSlotV1Text:
             blocking=True,
         )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}
 
 
 class TestTimeSlotV2Text:
@@ -267,7 +266,7 @@ class TestTimeSlotV2Text:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_v2_entity_id: str,
     ) -> None:
@@ -281,13 +280,13 @@ class TestTimeSlotV2Text:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "09:00-17:00")
+        assert_control(api_client, cid, "09:00-17:00")
 
     async def test_async_set_value_discharge_slot(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_v2_entity_id: str,
     ) -> None:
@@ -301,4 +300,4 @@ class TestTimeSlotV2Text:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "18:00-22:00")
+        assert_control(api_client, cid, "18:00-22:00")

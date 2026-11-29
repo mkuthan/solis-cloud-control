@@ -23,9 +23,10 @@ from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_stat
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from unittest.mock import AsyncMock
 
     from homeassistant.core import HomeAssistant
+
+    from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
@@ -198,7 +199,7 @@ class TestBatteryCurrentV1:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_current_v1_entity_id: str,
         initial_value: str,
@@ -214,7 +215,7 @@ class TestBatteryCurrentV1:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize(
         ("initial_value", "expected_value"),
@@ -233,7 +234,7 @@ class TestBatteryCurrentV1:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_current_v1_entity_id: str,
         initial_value: str,
@@ -249,14 +250,14 @@ class TestBatteryCurrentV1:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_value)
+        assert_control(api_client, cid, expected_value)
 
     @pytest.mark.parametrize("initial_value", ["invalid format", None])
     async def test_async_set_value_invalid_initial(
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_current_v1_entity_id: str,
         initial_value: None | str,
@@ -271,7 +272,7 @@ class TestBatteryCurrentV1:
             blocking=True,
         )
 
-        mock_api_client.control.assert_not_awaited()
+        assert api_client.cids == {}
 
 
 class TestBatteryCurrentV2:
@@ -338,7 +339,7 @@ class TestBatteryCurrentV2:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_current_v2_entity_id: str,
         value: float,
@@ -354,7 +355,7 @@ class TestBatteryCurrentV2:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -393,7 +394,7 @@ class TestBatteryCurrentV2:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_current_v2_entity_id: str,
         value: float,
@@ -409,7 +410,7 @@ class TestBatteryCurrentV2:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestBatterySocV2:
@@ -476,7 +477,7 @@ class TestBatterySocV2:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_charge_soc_v2_entity_id: str,
         value: float,
@@ -492,7 +493,7 @@ class TestBatterySocV2:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -531,7 +532,7 @@ class TestBatterySocV2:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         slot1_discharge_soc_v2_entity_id: str,
         value: float,
@@ -547,7 +548,7 @@ class TestBatterySocV2:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
     @pytest.mark.parametrize(
         ("entity_id_fixture", "slot_attr"),
@@ -630,7 +631,7 @@ class TestMaxOutputPower:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         max_output_power_entity_id: str,
         value: float,
@@ -646,7 +647,7 @@ class TestMaxOutputPower:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestMaxExportPower:
@@ -700,7 +701,7 @@ class TestMaxExportPower:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         max_export_power_entity_id: str,
         value: float,
@@ -716,7 +717,7 @@ class TestMaxExportPower:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestExportCalibration:
@@ -771,7 +772,7 @@ class TestExportCalibration:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         export_calibration_entity_id: str,
         value: float,
@@ -787,7 +788,7 @@ class TestExportCalibration:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestPowerLimit:
@@ -841,7 +842,7 @@ class TestPowerLimit:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         power_limit_entity_id: str,
         value: float,
@@ -857,7 +858,7 @@ class TestPowerLimit:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestBatterySocNumber:
@@ -911,7 +912,7 @@ class TestBatterySocNumber:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         battery_force_charge_soc_entity_id: str,
         value: float,
@@ -927,7 +928,7 @@ class TestBatterySocNumber:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestBatteryMaxCurrentNumber:
@@ -981,7 +982,7 @@ class TestBatteryMaxCurrentNumber:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         battery_max_charge_current_entity_id: str,
         value: float,
@@ -997,7 +998,7 @@ class TestBatteryMaxCurrentNumber:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestMpptScanIntervalNumber:
@@ -1051,7 +1052,7 @@ class TestMpptScanIntervalNumber:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         mppt_scan_interval_entity_id: str,
         value: float,
@@ -1067,7 +1068,7 @@ class TestMpptScanIntervalNumber:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestPeakShavingBaselineSoc:
@@ -1088,7 +1089,7 @@ class TestPeakShavingBaselineSoc:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         peak_shaving_baseline_soc_entity_id: str,
     ) -> None:
@@ -1102,7 +1103,7 @@ class TestPeakShavingBaselineSoc:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, "40")
+        assert_control(api_client, cid, "40")
 
 
 class TestPeakShavingMaxUsableGridPower:
@@ -1156,7 +1157,7 @@ class TestPeakShavingMaxUsableGridPower:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         peak_shaving_max_usable_grid_power_entity_id: str,
         value: float,
@@ -1172,7 +1173,7 @@ class TestPeakShavingMaxUsableGridPower:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestGridPeakShavingPower:
@@ -1226,7 +1227,7 @@ class TestGridPeakShavingPower:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         grid_peak_shaving_power_entity_id: str,
         value: float,
@@ -1242,7 +1243,7 @@ class TestGridPeakShavingPower:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, cid, expected_str)
+        assert_control(api_client, cid, expected_str)
 
 
 class TestParallelBatteries:
@@ -1342,7 +1343,7 @@ class TestMaxExportPowerScaled:
         self,
         hass: HomeAssistant,
         set_data: SetData,
-        mock_api_client: AsyncMock,
+        api_client: FakeSolisApiClient,
         any_inverter: Inverter,
         max_export_power_entity_id: str,
         value: int,
@@ -1357,4 +1358,4 @@ class TestMaxExportPowerScaled:
             blocking=True,
         )
 
-        assert_control(mock_api_client, any_inverter, ensure(any_inverter.max_export_power).cid, expected_str)
+        assert_control(api_client, ensure(any_inverter.max_export_power).cid, expected_str)

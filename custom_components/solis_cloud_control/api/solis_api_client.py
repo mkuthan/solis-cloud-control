@@ -10,6 +10,10 @@ from custom_components.solis_cloud_control.api.solis_api_error import (
     SolisCloudControlPermanentApiError,
     SolisCloudControlTransientApiError,
 )
+from custom_components.solis_cloud_control.api.solis_api_protocol import (
+    DEFAULT_MAX_RETRY_TIME_SECONDS,
+    SolisCloudControlApiProtocol,
+)
 from custom_components.solis_cloud_control.api.solis_api_utils import (
     current_date,
     digest,
@@ -21,7 +25,7 @@ from custom_components.solis_cloud_control.utils.retry_policy import RetryPolicy
 _LOGGER = logging.getLogger(__name__)
 
 
-class SolisCloudControlApiClient:
+class SolisCloudControlApiClient(SolisCloudControlApiProtocol):
     _READ_ENDPOINT = "/v2/api/atRead"
     _READ_BATCH_ENDPOINT = "/v2/api/atReadBatch"
     _CONTROL_ENDPOINT = "/v2/api/control"
@@ -29,7 +33,6 @@ class SolisCloudControlApiClient:
     _INVERTER_DETAILS_ENDPOINT = "/v1/api/inverterDetail"
     _TIMEOUT_SECONDS = 30
     _CONCURRENT_REQUESTS = 1
-    _MAX_RETRY_TIME_SECONDS = 30
 
     _RETRY_POLICY = RetryPolicy(retryable_exception=SolisCloudControlTransientApiError)
 
@@ -51,7 +54,7 @@ class SolisCloudControlApiClient:
         self._retry_policy = retry_policy
         self._request_semaphore = asyncio.Semaphore(concurrent_requests)
 
-    async def read(self, inverter_sn: str, cid: int, max_retry_time: float = _MAX_RETRY_TIME_SECONDS) -> str:
+    async def read(self, inverter_sn: str, cid: int, max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS) -> str:
         async def read_operation() -> str:
             payload = {"inverterSn": inverter_sn, "cid": cid}
             data = await self._execute_request(self._READ_ENDPOINT, payload)
@@ -70,7 +73,7 @@ class SolisCloudControlApiClient:
         self,
         inverter_sn: str,
         cids: list[int],
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> dict[int, str]:
         async def read_batch_operation() -> dict[int, str]:
             payload = {"inverterSn": inverter_sn, "cids": ",".join(map(str, cids))}
@@ -106,7 +109,7 @@ class SolisCloudControlApiClient:
         cid: int,
         value: str,
         old_value: str | None = None,
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> None:
         async def control_operation() -> None:
             payload = {"inverterSn": inverter_sn, "cid": cid, "value": value}
@@ -134,7 +137,7 @@ class SolisCloudControlApiClient:
 
     async def inverter_list(
         self,
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> list[dict]:
         async def inverter_list_operation() -> list[dict]:
             payload = {"pageSize": "100"}
@@ -156,7 +159,7 @@ class SolisCloudControlApiClient:
     async def inverter_details(
         self,
         inverter_sn: str,
-        max_retry_time: float = _MAX_RETRY_TIME_SECONDS,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> dict:
         async def inverter_details_operation() -> dict:
             payload = {"sn": inverter_sn}
