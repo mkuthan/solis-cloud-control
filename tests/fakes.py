@@ -15,6 +15,7 @@ class FakeSolisApiClient:
     read_error: Exception | None = None
     read_batch_error: Exception | None = None
     control_error: Exception | None = None
+    inverter_details_error: Exception | None = None
 
     async def read(
         self,
@@ -64,4 +65,7 @@ class FakeSolisApiClient:
         inverter_sn: str,  # noqa: ARG002
         max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
     ) -> dict:
+        if self.inverter_details_error is not None:
+            raise self.inverter_details_error
+
         return self.inverter_details_response

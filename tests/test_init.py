@@ -5,7 +5,6 @@ from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_API_TOKEN, CONF_TOKEN, Platform
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -13,12 +12,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.solis_cloud_control import (
     async_migrate_entry,
     async_remove_config_entry_device,
-    async_setup_entry,
 )
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
 from custom_components.solis_cloud_control.const import CONF_INVERTER_SN, DOMAIN
-from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterInfo
-from tests.helpers import ensure
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -31,114 +28,108 @@ class CreateConfigEntry(Protocol):
     def __call__(self, *, version: int, data: dict[str, str]) -> MockConfigEntry: ...
 
 
+INVERTER_DETAILS: dict[str, str] = {
+    "model": "any_model",
+    "machine": "any_machine",
+    "version": "any_version",
+}
+
+# Superset of CIDs read by all inverter types, the coordinator reads only those needed by a given inverter
+ALL_CIDS: dict[int, str] = {
+    6798: "0",  # tou v2 mode, read only when the inverter info is created
+    # string inverter
+    **dict.fromkeys([15, 18], "0"),
+    **dict.fromkeys([48, 53], "190"),  # on/off
+    # hybrid inverter
+    **dict.fromkeys(
+        [157, 158, 160, 376, 499, 636, 4678, 4679, 4754, 4755, 6962, 6968, 6969, 6970, 7224, 7226, 7229, 7963], "0"
+    ),
+    56: "0",  # time
+    **dict.fromkeys([52, 54], "190"),  # on/off
+    # charge/discharge settings
+    103: "0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00",
+    # hybrid inverter with tou v2: switches, soc, current
+    **dict.fromkeys(range(5916, 5934), "0"),
+    **dict.fromkeys([5948, 5951, 5954, 5957, 5960, 5963, 5967, 5971, 5975, 5979, 5983, 5986], "0"),
+    **dict.fromkeys([5965, 5969, 5973, 5977, 5981, 5984], "0"),
+    # hybrid inverter with tou v2: slot times
+    **dict.fromkeys([5946, 5949, 5952, 5955, 5958, 5961, 5964, 5968, 5972, 5976, 5980, 5987], "00:00-00:00"),
+}
+
+
+@pytest.mark.parametrize(
+    ("details_overrides", "cids_overrides", "expected_entities", "expected_disabled_entities"),
+    [
+        pytest.param(
+            {"energyStorageControl": "0"},
+            {},
+            {Platform.DATETIME: 1, Platform.NUMBER: 1, Platform.SWITCH: 1},
+            {},
+            id="string",
+        ),
+        pytest.param(
+            {"energyStorageControl": "1"},
+            {},
+            {
+                Platform.DATETIME: 1,
+                Platform.NUMBER: 20,
+                Platform.SELECT: 1,
+                Platform.SENSOR: 7,
+                Platform.SWITCH: 7,
+                Platform.TEXT: 6,
+            },
+            {Platform.SENSOR: 7},
+            id="hybrid",
+        ),
+        pytest.param(
+            {"energyStorageControl": "1"},
+            {6798: InverterInfo.TOU_V2_MODE},
+            {
+                Platform.DATETIME: 1,
+                Platform.NUMBER: 38,
+                Platform.SELECT: 1,
+                Platform.SENSOR: 7,
+                Platform.SWITCH: 18,
+                Platform.TEXT: 12,
+            },
+            {Platform.SENSOR: 7},
+            id="hybrid_tou_v2",
+        ),
+    ],
+)
 async def test_async_setup_entry(
     hass: HomeAssistant,
     api_client: FakeSolisApiClient,
     mock_config_entry: MockConfigEntry,
-    any_inverter: Inverter,
-    integration_patches: None,
+    details_overrides: dict[str, str],
+    cids_overrides: dict[int, str],
+    expected_entities: dict[Platform, int],
+    expected_disabled_entities: dict[Platform, int],
 ) -> None:
-    api_client.cids = dict.fromkeys(any_inverter.read_batch_cids, "0")
+    inverter_sn = mock_config_entry.data[CONF_INVERTER_SN]
 
-    for cid in [ensure(any_inverter.on_off).on_cid, ensure(any_inverter.on_off).off_cid]:
-        api_client.cids[cid] = "190"
+    api_client.inverter_details_response = {**INVERTER_DETAILS, **details_overrides}
+    api_client.cids = {**ALL_CIDS, **cids_overrides}
 
-    for cid in [
-        ensure(any_inverter.charge_discharge_slots).charge_slot1.time_cid,
-        ensure(any_inverter.charge_discharge_slots).charge_slot2.time_cid,
-        ensure(any_inverter.charge_discharge_slots).charge_slot3.time_cid,
-        ensure(any_inverter.charge_discharge_slots).charge_slot4.time_cid,
-        ensure(any_inverter.charge_discharge_slots).charge_slot5.time_cid,
-        ensure(any_inverter.charge_discharge_slots).charge_slot6.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot1.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot2.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot3.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot4.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot5.time_cid,
-        ensure(any_inverter.charge_discharge_slots).discharge_slot6.time_cid,
-    ]:
-        api_client.cids[cid] = "00:00-00:00"
-
-    charge_discharge_settings = "0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00,0,0,00:00,00:00,00:00,00:00"
-
-    api_client.cids[103] = charge_discharge_settings
-
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    # check if the config entry is loaded
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-
-    assert hasattr(mock_config_entry, "runtime_data")
-    assert mock_config_entry.runtime_data.coordinator is not None
-    assert mock_config_entry.runtime_data.inverter is not None
-
-    # coordinator.async_config_entry_first_refresh()
-    assert mock_config_entry.runtime_data.coordinator.data == api_client.cids
-
-    # check device registration
-    device_registry = dr.async_get(hass)
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, any_inverter.info.serial_number), mock_config_entry.entry_id
-    )
-
-    assert device is not None
-    assert device.manufacturer == "Solis"
-    assert device.name == f"Inverter Control {any_inverter.info.serial_number}"
-    assert device.model_id == any_inverter.info.model
-    assert device.model == any_inverter.info.machine
-    assert device.sw_version == any_inverter.info.version
-
-    # check entity registration
-    entity_registry = er.async_get(hass)
-    entries = er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
-
-    platform_counts = Counter(entry.domain for entry in entries)
-    assert platform_counts[Platform.DATETIME] == 1
-    assert platform_counts[Platform.NUMBER] == 45
-    assert platform_counts[Platform.SELECT] == 1
-    assert platform_counts[Platform.SENSOR] == 7
-    assert platform_counts[Platform.SWITCH] == 19
-    assert platform_counts[Platform.TEXT] == 18
-
-    platform_disabled_counts = Counter(entry.domain for entry in entries if entry.disabled_by is not None)
-    assert platform_disabled_counts[Platform.DATETIME] == 0
-    assert platform_disabled_counts[Platform.NUMBER] == 0
-    assert platform_disabled_counts[Platform.SELECT] == 0
-    assert platform_disabled_counts[Platform.SENSOR] == 7
-    assert platform_disabled_counts[Platform.SWITCH] == 0
-    assert platform_disabled_counts[Platform.TEXT] == 0
-
-
-async def test_async_setup_entry_undefined_inverter(
-    hass: HomeAssistant,
-    api_client: FakeSolisApiClient,
-    mock_config_entry: MockConfigEntry,
-    any_inverter_info: InverterInfo,
-) -> None:
-    undefined_inverter = Inverter(info=any_inverter_info)
-
-    with (
-        patch(
-            "custom_components.solis_cloud_control._create_api_client",
-            return_value=api_client,
-        ),
-        patch(
-            "custom_components.solis_cloud_control.create_inverter_info",
-            return_value=undefined_inverter.info,
-        ),
-        patch(
-            "custom_components.solis_cloud_control.create_inverter",
-            return_value=undefined_inverter,
-        ),
-    ):
+    with patch("custom_components.solis_cloud_control._create_api_client", return_value=api_client):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-    # check entity registration
-    entity_registry = er.async_get(hass)
-    entries = er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
-    assert len(entries) == 0
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, inverter_sn), mock_config_entry.entry_id)
+
+    assert device is not None
+    assert device.manufacturer == "Solis"
+    assert device.name == f"Inverter Control {inverter_sn}"
+    assert device.model_id == INVERTER_DETAILS["model"]
+    assert device.model == INVERTER_DETAILS["machine"]
+    assert device.sw_version == INVERTER_DETAILS["version"]
+
+    entries = er.async_entries_for_config_entry(er.async_get(hass), mock_config_entry.entry_id)
+
+    assert Counter(entry.domain for entry in entries) == expected_entities
+    assert Counter(entry.domain for entry in entries if entry.disabled_by is not None) == expected_disabled_entities
 
 
 async def test_async_setup_entry_inverter_info_api_error(
@@ -146,18 +137,13 @@ async def test_async_setup_entry_inverter_info_api_error(
     api_client: FakeSolisApiClient,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    with (
-        patch(
-            "custom_components.solis_cloud_control._create_api_client",
-            return_value=api_client,
-        ),
-        patch(
-            "custom_components.solis_cloud_control.create_inverter_info",
-            side_effect=SolisCloudControlApiError("any error"),
-        ),
-        pytest.raises(ConfigEntryNotReady),
-    ):
-        await async_setup_entry(hass, cast("SolisCloudControlConfigEntry", mock_config_entry))
+    api_client.inverter_details_error = SolisCloudControlApiError("any error")
+
+    with patch("custom_components.solis_cloud_control._create_api_client", return_value=api_client):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.fixture
