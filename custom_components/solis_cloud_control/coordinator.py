@@ -1,21 +1,11 @@
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from custom_components.solis_cloud_control.domain.remote_dispatch import (
-    DispatchCapabilities,
-    RegisterWrite,
-    RemoteDispatch,
-    apply_writes,
-    encode_changes,
-    encode_start,
-    encode_stop,
-    holding_from_registers,
-)
 from custom_components.solis_cloud_control.services.cid_service import CidServiceError
 from custom_components.solis_cloud_control.services.register_service import RegisterServiceError
 
@@ -25,6 +15,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
+    from custom_components.solis_cloud_control.domain.remote_dispatch import RemoteDispatch
     from custom_components.solis_cloud_control.services.cid_service import CidService
     from custom_components.solis_cloud_control.services.register_service import RegisterService
 
@@ -50,7 +41,6 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
         config_entry: ConfigEntry,
         cid_service: CidService,
         register_service: RegisterService,
-        dispatch_capabilities: DispatchCapabilities,
     ) -> None:
         super().__init__(
             hass,
@@ -67,21 +57,12 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
         )
         self._cid_service = cid_service
         self._register_service = register_service
-        self._dispatch_capabilities = dispatch_capabilities
-        self._registers: dict[int, int | None] = {}
-
-    def _snapshot(self, cids: dict[int, str | None], registers: dict[int, int | None]) -> SolisCloudControlData:
-        self._registers = registers
-        return SolisCloudControlData(
-            cids=cids,
-            remote_dispatch=RemoteDispatch.from_registers(registers, self._dispatch_capabilities),
-        )
 
     async def _async_update_data(self) -> SolisCloudControlData:
         try:
             cids = await self._cid_service.read_all()
-            registers = await self._register_service.read_all()
-            data = self._snapshot(cids, registers)
+            remote_dispatch = await self._register_service.read_all()
+            data = SolisCloudControlData(cids=cids, remote_dispatch=remote_dispatch)
             _LOGGER.debug("Data read from API: %s", data)
             return data
         except (CidServiceError, RegisterServiceError) as error:
@@ -95,42 +76,24 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
     ) -> None:
         if self.data:
             cids = {**self.data.cids, cid: value}
-            new_data = SolisCloudControlData(cids=cids, remote_dispatch=self.data.remote_dispatch)
-            self.async_set_updated_data(new_data)
+            self.async_set_updated_data(replace(self.data, cids=cids))
 
         try:
             await self._cid_service.control(cid, value, old_value)
         finally:
             await self.async_request_refresh()
 
-    def _require_dispatch(self) -> tuple[RemoteDispatch, list[int]]:
-        holding = holding_from_registers(self._registers)
-        if self.data is None or self.data.remote_dispatch is None or holding is None:
-            raise RegisterServiceError("Remote Dispatch state is not available")
-        return self.data.remote_dispatch, holding
-
-    async def _write_dispatch(self, cids: dict[int, str | None], writes: list[RegisterWrite]) -> None:
-        if not writes:
-            return
-
-        await self._register_service.write(writes)
-        self.async_set_updated_data(self._snapshot(cids, apply_writes(self._registers, writes)))
-        await self.async_request_refresh()
-
     async def async_update_dispatch(self, edit: Callable[[RemoteDispatch], RemoteDispatch]) -> None:
-        before, holding = self._require_dispatch()
-        data = self.data
-        assert data is not None
-        await self._write_dispatch(data.cids, encode_changes(before, edit(before), holding))
+        await self._publish_dispatch(await self._register_service.update(edit))
 
     async def async_start_dispatch(self) -> None:
-        before, holding = self._require_dispatch()
-        data = self.data
-        assert data is not None
-        await self._write_dispatch(data.cids, [encode_start(before, holding)])
+        await self._publish_dispatch(await self._register_service.start())
 
     async def async_stop_dispatch(self) -> None:
-        _, holding = self._require_dispatch()
-        data = self.data
-        assert data is not None
-        await self._write_dispatch(data.cids, [encode_stop(holding)])
+        await self._publish_dispatch(await self._register_service.stop())
+
+    async def _publish_dispatch(self, dispatch: RemoteDispatch) -> None:
+        if dispatch == self.data.remote_dispatch:
+            return
+        self.async_set_updated_data(replace(self.data, remote_dispatch=dispatch))
+        await self.async_request_refresh()

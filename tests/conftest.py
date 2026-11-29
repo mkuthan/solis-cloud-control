@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -190,12 +191,14 @@ def set_data(hass: HomeAssistant, setup_integration: MockConfigEntry) -> SetData
 
 @pytest.fixture
 def set_registers(hass: HomeAssistant, setup_integration: MockConfigEntry) -> SetRegisters:
-    # Merges into the coordinator register cache, re-decodes the snapshot and waits for entities
+    # Merges into the register service cache, re-decodes the snapshot and waits for entities
     async def _set_registers(values: dict[int, int | None]) -> None:
         coordinator = setup_integration.runtime_data.coordinator
+        register_service = coordinator._register_service
         data = coordinator.data
         assert data is not None
-        coordinator.async_set_updated_data(coordinator._snapshot(data.cids, {**coordinator._registers, **values}))
+        register_service._registers = {**register_service._registers, **values}
+        coordinator.async_set_updated_data(replace(data, remote_dispatch=register_service._decode()))
         await hass.async_block_till_done()
 
     return _set_registers
