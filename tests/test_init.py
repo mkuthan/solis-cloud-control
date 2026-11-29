@@ -15,6 +15,12 @@ from custom_components.solis_cloud_control import (
 )
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
 from custom_components.solis_cloud_control.const import CONF_INVERTER_SN, DOMAIN
+from custom_components.solis_cloud_control.domain.remote_dispatch import (
+    HOLDING_COUNT,
+    HOLDING_START,
+    INPUT_COUNT,
+    INPUT_START,
+)
 from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 
 if TYPE_CHECKING:
@@ -56,12 +62,18 @@ ALL_CIDS: dict[int, str] = {
     **dict.fromkeys([5946, 5949, 5952, 5955, 5958, 5961, 5964, 5968, 5972, 5976, 5980, 5987], "00:00-00:00"),
 }
 
+ALL_REGISTERS: dict[int, int] = {
+    **dict.fromkeys(range(INPUT_START, INPUT_START + INPUT_COUNT), 0),
+    **dict.fromkeys(range(HOLDING_START, HOLDING_START + HOLDING_COUNT), 0),
+}
+
 
 @pytest.mark.parametrize(
-    ("details_overrides", "cids_overrides", "expected_entities", "expected_disabled_entities"),
+    ("details_overrides", "cids_overrides", "registers_overrides", "expected_entities", "expected_disabled_entities"),
     [
         pytest.param(
             {"energyStorageControl": "0"},
+            {},
             {},
             {Platform.DATETIME: 1, Platform.NUMBER: 1, Platform.SWITCH: 1},
             {},
@@ -69,6 +81,7 @@ ALL_CIDS: dict[int, str] = {
         ),
         pytest.param(
             {"energyStorageControl": "1"},
+            {},
             {},
             {
                 Platform.DATETIME: 1,
@@ -84,6 +97,7 @@ ALL_CIDS: dict[int, str] = {
         pytest.param(
             {"energyStorageControl": "1"},
             {6798: InverterInfo.TOU_V2_MODE},
+            {},
             {
                 Platform.DATETIME: 1,
                 Platform.NUMBER: 38,
@@ -95,6 +109,21 @@ ALL_CIDS: dict[int, str] = {
             {Platform.SENSOR: 7},
             id="hybrid_tou_v2",
         ),
+        pytest.param(
+            {"energyStorageControl": "1"},
+            {},
+            {INPUT_START: InverterInfo.REMOTE_DISPATCH_MODE, INPUT_START + 1: 3},
+            {
+                Platform.DATETIME: 1,
+                Platform.NUMBER: 23,
+                Platform.SELECT: 1,
+                Platform.SENSOR: 7,
+                Platform.SWITCH: 10,
+                Platform.TEXT: 6,
+            },
+            {Platform.SENSOR: 7},
+            id="hybrid_remote_dispatch",
+        ),
     ],
 )
 async def test_async_setup_entry(
@@ -103,6 +132,7 @@ async def test_async_setup_entry(
     mock_config_entry: MockConfigEntry,
     details_overrides: dict[str, str],
     cids_overrides: dict[int, str],
+    registers_overrides: dict[int, int],
     expected_entities: dict[Platform, int],
     expected_disabled_entities: dict[Platform, int],
 ) -> None:
@@ -110,6 +140,7 @@ async def test_async_setup_entry(
 
     api_client.inverter_details_response = {**INVERTER_DETAILS, **details_overrides}
     api_client.cids = {**ALL_CIDS, **cids_overrides}
+    api_client.registers = {**ALL_REGISTERS, **registers_overrides}
 
     with patch("custom_components.solis_cloud_control._create_api_client", return_value=api_client):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
