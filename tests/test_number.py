@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import pytest
 from homeassistant.const import Platform
 
+from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
 from custom_components.solis_cloud_control.inverters.inverter import (
     Inverter,
     InverterBatteryForceChargeSOC,
@@ -1380,7 +1381,7 @@ class TestMaxExportPowerScaled:
 class TestRemoteDispatchFailsafe:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -1405,13 +1406,15 @@ class TestRemoteDispatchFailsafe:
         state = get_state(hass, remote_dispatch_failsafe_entity_id)
         assert state.state == "15"
 
-    async def test_unavailable_without_dispatch(
+    async def test_unavailable_when_register_read_fails(
         self,
         hass: HomeAssistant,
         set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
         remote_dispatch_failsafe_entity_id: str,
     ) -> None:
-        await set_registers({44101: None})
+        api_client.read_registers_error = SolisCloudControlApiError("register read failed")
+        await set_registers({})
 
         state = get_state(hass, remote_dispatch_failsafe_entity_id)
         assert state.state == "unavailable"
@@ -1438,7 +1441,7 @@ class TestRemoteDispatchFailsafe:
 class TestRemoteDispatchPowerLimit:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entities_registered(

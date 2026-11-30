@@ -5,13 +5,16 @@ import pytest
 from homeassistant.const import Platform
 
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
-from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterChargeDischargeSlots
+    from custom_components.solis_cloud_control.inverters.inverter import (
+        Inverter,
+        InverterChargeDischargeSlots,
+        InverterInfo,
+    )
     from tests.fakes import FakeSolisApiClient
 
 
@@ -879,7 +882,7 @@ class TestGridPeakShavingSwitch:
 class TestRemoteDispatchMasterSwitch:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -958,7 +961,7 @@ class TestRemoteDispatchMasterSwitch:
 class TestRemoteDispatchLimitEnabledSwitch:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
     @pytest.mark.parametrize(
         ("entity_key", "switches", "expected"),

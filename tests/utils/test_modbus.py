@@ -1,9 +1,8 @@
 import pytest
 
 from custom_components.solis_cloud_control.utils.modbus import (
-    build_write_registers_frame,
+    RegisterWrite,
     pack_s32,
-    parse_write_registers_frame,
     to_u16,
     unpack_s32,
 )
@@ -20,8 +19,7 @@ def test_to_u16(word: int, expected: int) -> None:
     assert to_u16(word) == expected
 
 
-def test_write_registers_frame_round_trip() -> None:
-    address = 44100
-    words = [1, 5, 0x8001, 0xFFFF, 0]
+def test_register_write_rtu_round_trip() -> None:
+    write = RegisterWrite(44100, (1, 5, 0x8001, 0xFFFF, 0))
 
-    assert parse_write_registers_frame(build_write_registers_frame(address, words)) == (address, words)
+    assert RegisterWrite.from_rtu_frame(write.to_rtu_frame(slave=2)) == write

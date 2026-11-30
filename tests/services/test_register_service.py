@@ -1,16 +1,16 @@
 from dataclasses import replace
-from datetime import time
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
-from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 from custom_components.solis_cloud_control.services.register_service import RegisterService, RegisterServiceError
 from tests.helpers import assert_registers
 
 if TYPE_CHECKING:
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter
+    from custom_components.solis_cloud_control.domain.remote_dispatch import RemoteDispatch
+    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterInfo
     from tests.fakes import FakeSolisApiClient
 
 _HOLDING_START = 44100
@@ -18,7 +18,7 @@ _HOLDING_START = 44100
 
 @pytest.fixture
 def any_inverter_info(any_inverter_info: InverterInfo) -> InverterInfo:
-    return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 3))
+    return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
 
 @pytest.fixture
@@ -27,158 +27,108 @@ def register_service(api_client: FakeSolisApiClient, any_inverter: Inverter) -> 
 
 
 @pytest.fixture
-async def loaded_service(register_service: RegisterService) -> RegisterService:
-    await register_service.read_all()
-    return register_service
+async def remote_dispatch(register_service: RegisterService) -> RemoteDispatch:
+    dispatch = await register_service.read_remote_dispatch()
+    assert dispatch is not None
+    return dispatch
 
 
-async def test_read_all_decodes_remote_dispatch(
+async def test_read_decodes_latest_remote_dispatch(
     register_service: RegisterService, api_client: FakeSolisApiClient
 ) -> None:
     api_client.registers = {_HOLDING_START + 1: 15}
 
-    dispatch = await register_service.read_all()
+    first = await register_service.read_remote_dispatch()
+    api_client.registers[_HOLDING_START + 1] = 20
+    second = await register_service.read_remote_dispatch()
 
-    assert dispatch is not None
-    assert dispatch.settings is not None
-    assert dispatch.settings.failsafe_minutes == 15
-    assert len(register_service._registers) == 100
-    assert register_service._registers[_HOLDING_START + 1] == 15
+    assert first is not None and first.settings is not None
+    assert first.settings.failsafe_minutes == 15
+    assert second is not None and second.settings is not None
+    assert second.settings.failsafe_minutes == 20
 
 
-async def test_read_all_normalizes_signed_words(
+async def test_read_decodes_signed_default_limit(
     register_service: RegisterService, api_client: FakeSolisApiClient
 ) -> None:
-    api_client.registers = {_HOLDING_START: -1, _HOLDING_START + 99: -1}
+    api_client.registers = {_HOLDING_START + 3: -1}
 
-    await register_service.read_all()
+    dispatch = await register_service.read_remote_dispatch()
 
-    assert register_service._registers[_HOLDING_START] == 0xFFFF
-    assert register_service._registers[_HOLDING_START + 99] == 0xFFFF
+    assert dispatch is not None and dispatch.settings is not None
+    assert dispatch.settings.import_limit.watts is None
 
 
-async def test_read_all_unknown_version(
+async def test_read_skips_unknown_version(
     api_client: FakeSolisApiClient, any_inverter: Inverter, any_inverter_info: InverterInfo
 ) -> None:
-    info = replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_MODE, 4))
+    info = replace(any_inverter_info, remote_dispatch=(0xAA55, 4))
+    service = RegisterService(api_client, replace(any_inverter, info=info))
+    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
+
+    assert await service.read_remote_dispatch() is None
+
+
+async def test_read_without_remote_dispatch(api_client: FakeSolisApiClient, any_inverter: Inverter) -> None:
+    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
+    info = replace(any_inverter.info, remote_dispatch=(0, 3))
     service = RegisterService(api_client, replace(any_inverter, info=info))
 
-    assert await service.read_all() is None
+    assert await service.read_remote_dispatch() is None
 
 
-async def test_read_all_without_remote_dispatch(api_client: FakeSolisApiClient, any_inverter: Inverter) -> None:
-    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
-    service = RegisterService(api_client, replace(any_inverter, remote_dispatch_master=None))
-
-    assert await service.read_all() is None
-
-
-async def test_read_all_api_error(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
+async def test_read_reports_api_error(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
     api_client.read_registers_error = SolisCloudControlApiError("any error")
 
     with pytest.raises(RegisterServiceError, match="any error"):
-        await register_service.read_all()
+        await register_service.read_remote_dispatch()
 
 
-async def test_update(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    dispatch = await loaded_service.update(lambda dispatch: dispatch.with_failsafe_minutes(15))
-
-    assert_registers(api_client, _HOLDING_START, (0, 15, 0, 0, 0))
-    assert loaded_service._registers[_HOLDING_START + 1] == 15
-    assert dispatch.settings is not None
-    assert dispatch.settings.failsafe_minutes == 15
-
-
-async def test_update_without_changes(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    registers = dict(loaded_service._registers)
-
-    await loaded_service.update(lambda dispatch: dispatch)
-
-    assert api_client.registers == {}
-    assert loaded_service._registers == registers
+async def test_read_rejects_short_register_response(
+    register_service: RegisterService, api_client: FakeSolisApiClient
+) -> None:
+    with (
+        patch.object(api_client, "read_registers", AsyncMock(return_value=[0])),
+        pytest.raises(RegisterServiceError, match="100 Remote Dispatch holding registers"),
+    ):
+        await register_service.read_remote_dispatch()
 
 
-async def test_update_api_error(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    registers = dict(loaded_service._registers)
-    api_client.control_at_command_error = SolisCloudControlApiError("any error")
+async def test_write_sends_all_changed_blocks_without_a_prior_read(
+    api_client: FakeSolisApiClient, any_inverter: Inverter, remote_dispatch: RemoteDispatch
+) -> None:
+    service = RegisterService(api_client, any_inverter)
+    updated = (
+        remote_dispatch.with_failsafe_minutes(15).start().with_realtime(replace(remote_dispatch.realtime, power_w=1230))
+    )
+    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
 
-    with pytest.raises(RegisterServiceError, match="any error"):
-        await loaded_service.update(lambda dispatch: dispatch.with_failsafe_minutes(15))
+    written = await service.write_remote_dispatch(updated)
 
-    assert loaded_service._registers == registers
-
-
-async def test_update_invalid_edit(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    with pytest.raises(ValueError, match="failsafe"):
-        await loaded_service.update(lambda dispatch: dispatch.with_failsafe_minutes(0))
-
-    assert api_client.registers == {}
-
-
-async def test_update_without_state(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    with pytest.raises(RegisterServiceError, match="not available"):
-        await register_service.update(lambda dispatch: dispatch)
-
-    assert api_client.registers == {}
-
-
-async def test_update_realtime(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    dispatch = await loaded_service.update(lambda dispatch: dispatch.with_realtime_power(1230))
-
+    assert_registers(api_client, _HOLDING_START, (1, 15, 0, 0, 0))
     assert_registers(api_client, 44105, (0, 0, 123, 0, 0, 0, 0, 0))
-    assert dispatch.realtime is not None
-    assert dispatch.realtime.power_w == 1230
+    assert written == updated
+    assert written.register_writes() == ()
+
+    api_client.control_at_command_error = SolisCloudControlApiError("acknowledged blocks must not be written again")
+    assert await service.write_remote_dispatch(written) == written
 
 
-async def test_update_period(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    dispatch = await loaded_service.update(lambda dispatch: dispatch.with_period_start(6, time(7, 30)))
+async def test_write_without_changes_skips_api(
+    register_service: RegisterService, api_client: FakeSolisApiClient, remote_dispatch: RemoteDispatch
+) -> None:
+    api_client.control_at_command_error = SolisCloudControlApiError("registers must not be written")
 
-    assert_registers(api_client, 44186, (0, 0x071E, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-    assert dispatch.period(6).start == time(7, 30)
-
-
-async def test_start(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    api_client.registers = {_HOLDING_START + 1: 5}
-    await register_service.read_all()
-
-    dispatch = await register_service.start()
-
-    assert_registers(api_client, _HOLDING_START, (1, 5, 0, 0, 0))
-    assert register_service._registers[_HOLDING_START] == 1
-    assert dispatch.settings is not None
-    assert dispatch.settings.enabled is True
-
-
-async def test_start_requires_failsafe(loaded_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    with pytest.raises(ValueError, match="failsafe"):
-        await loaded_service.start()
-
+    assert await register_service.write_remote_dispatch(remote_dispatch) == remote_dispatch
     assert api_client.registers == {}
 
 
-async def test_start_api_error(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    api_client.registers = {_HOLDING_START + 1: 5}
-    await register_service.read_all()
-    api_client.control_at_command_error = SolisCloudControlApiError("any error")
+async def test_write_reports_api_error(
+    register_service: RegisterService, api_client: FakeSolisApiClient, remote_dispatch: RemoteDispatch
+) -> None:
+    api_client.control_at_command_error = SolisCloudControlApiError("write failed")
 
-    with pytest.raises(RegisterServiceError, match="any error"):
-        await register_service.start()
+    with pytest.raises(RegisterServiceError, match="write failed"):
+        await register_service.write_remote_dispatch(remote_dispatch.with_failsafe_minutes(15))
 
-    assert register_service._registers[_HOLDING_START] == 0
-
-
-async def test_stop(register_service: RegisterService, api_client: FakeSolisApiClient) -> None:
-    api_client.registers = {_HOLDING_START: 1, _HOLDING_START + 1: 5, _HOLDING_START + 3: 35}
-    await register_service.read_all()
-
-    dispatch = await register_service.stop()
-
-    assert_registers(api_client, _HOLDING_START, (0, 5, 0, 35, 0))
-    assert register_service._registers[_HOLDING_START] == 0
-    assert dispatch.settings is not None
-    assert dispatch.settings.enabled is False
-
-
-async def test_stop_without_state(register_service: RegisterService) -> None:
-    with pytest.raises(RegisterServiceError, match="not available"):
-        await register_service.stop()
+    assert api_client.registers == {}

@@ -6,6 +6,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.solis_cloud_control.const import CONF_INVERTER_SN
 from custom_components.solis_cloud_control.coordinator import SolisCloudControlCoordinator
+from custom_components.solis_cloud_control.services.register_service import RegisterServiceError
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity import EntityDescription
@@ -93,6 +94,12 @@ class RemoteDispatchEntity(CoordinatorEntity[SolisCloudControlCoordinator]):
     def dispatch(self) -> RemoteDispatch | None:
         data = self.coordinator.data
         return data.remote_dispatch if data is not None else None
+
+    def _require_dispatch(self) -> RemoteDispatch:
+        dispatch = self.dispatch
+        if dispatch is None:
+            raise RegisterServiceError("Remote Dispatch state is not available")
+        return dispatch
 
     @property
     def available(self) -> bool:
