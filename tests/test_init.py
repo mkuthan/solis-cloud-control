@@ -18,8 +18,6 @@ from custom_components.solis_cloud_control.const import CONF_INVERTER_SN, DOMAIN
 from custom_components.solis_cloud_control.domain.remote_dispatch import (
     HOLDING_COUNT,
     HOLDING_START,
-    INPUT_COUNT,
-    INPUT_START,
 )
 from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 
@@ -63,7 +61,8 @@ ALL_CIDS: dict[int, str] = {
 }
 
 ALL_REGISTERS: dict[int, int] = {
-    **dict.fromkeys(range(INPUT_START, INPUT_START + INPUT_COUNT), 0),
+    34502: 0,
+    34503: 0,
     **dict.fromkeys(range(HOLDING_START, HOLDING_START + HOLDING_COUNT), 0),
 }
 
@@ -112,7 +111,7 @@ ALL_REGISTERS: dict[int, int] = {
         pytest.param(
             {"energyStorageControl": "1"},
             {},
-            {INPUT_START: InverterInfo.REMOTE_DISPATCH_MODE, INPUT_START + 1: 3},
+            {34502: -21931, 34503: 3},
             {
                 Platform.DATETIME: 1,
                 Platform.NUMBER: 23,

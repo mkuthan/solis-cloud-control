@@ -175,10 +175,13 @@ async def test_create_inverter_tou_v2_read_error(api_client: FakeSolisApiClient)
 
 async def test_create_hybrid_inverter_dispatch_mode_enabled(api_client: FakeSolisApiClient) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "1"}
-    api_client.registers = {34502: 0xAA55, 34503: 3}
+    api_client.registers = {34502: -21931, 34503: 3}
 
     result = await create_inverter(api_client, INVERTER_SN)
 
+    assert result.info.remote_dispatch == (-21931, 3)
+    assert result.info.is_remote_dispatch_enabled
+    assert result.info.remote_dispatch_version == 3
     assert result.remote_dispatch_master == InverterRemoteDispatchMaster()
     assert result.remote_dispatch_failsafe == InverterRemoteDispatchFailsafe()
     assert result.remote_dispatch_import_limit == InverterRemoteDispatchPowerLimit()
@@ -187,12 +190,13 @@ async def test_create_hybrid_inverter_dispatch_mode_enabled(api_client: FakeSoli
     assert result.remote_dispatch_periods == InverterRemoteDispatchPeriods()
 
 
-async def test_create_hybrid_inverter_dispatch_disabled(api_client: FakeSolisApiClient) -> None:
+async def test_create_hybrid_inverter_dispatch_unavailable(api_client: FakeSolisApiClient) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "1"}
-    api_client.registers = {34502: 0x0, 34503: 3}
+    api_client.registers = {34502: 0, 34503: 0}
 
     result = await create_inverter(api_client, INVERTER_SN)
 
+    assert result.info.remote_dispatch == (0, 0)
     assert result.remote_dispatch_master is None
     assert result.remote_dispatch_failsafe is None
     assert result.remote_dispatch_import_limit is None

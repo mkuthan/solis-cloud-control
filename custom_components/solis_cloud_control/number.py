@@ -799,13 +799,12 @@ class RemoteDispatchFailsafe(RemoteDispatchEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         minutes = int(round(value))
         _LOGGER.info("Set '%s' to %s minutes", self.name, minutes)
-        await self.coordinator.async_update_dispatch(lambda dispatch: dispatch.with_failsafe_minutes(minutes))
+        dispatch = self._require_dispatch()
+        await self.coordinator.async_update_dispatch(dispatch.with_failsafe_minutes(minutes))
 
     def _update_attrs(self) -> None:
         dispatch = self.dispatch
-        self._attr_native_value = (
-            dispatch.settings.failsafe_minutes if dispatch is not None and dispatch.settings is not None else None
-        )
+        self._attr_native_value = dispatch.settings.failsafe_minutes if dispatch is not None else None
 
 
 class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
@@ -830,10 +829,12 @@ class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         watts = int(round(value))
         _LOGGER.info("Set '%s' to %s W", self.name, watts)
+        dispatch = self._require_dispatch()
         if self.limit_type == "import":
-            await self.coordinator.async_update_dispatch(lambda dispatch: dispatch.with_import_limit_watts(watts))
+            updated = dispatch.with_import_limit_watts(watts)
         else:
-            await self.coordinator.async_update_dispatch(lambda dispatch: dispatch.with_export_limit_watts(watts))
+            updated = dispatch.with_export_limit_watts(watts)
+        await self.coordinator.async_update_dispatch(updated)
 
     def _update_attrs(self) -> None:
         dispatch = self.dispatch
@@ -841,6 +842,6 @@ class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
         if settings is None:
             self._attr_native_value = None
         elif self.limit_type == "import":
-            self._attr_native_value = settings.import_limit_watts
+            self._attr_native_value = settings.import_limit.watts
         else:
-            self._attr_native_value = settings.export_limit_watts
+            self._attr_native_value = settings.export_limit.watts

@@ -9,6 +9,24 @@ from custom_components.solis_cloud_control.inverters.inverter import (
 
 
 @pytest.mark.parametrize(
+    ("words", "enabled", "version"),
+    [
+        ((-21931, 1), True, 1),
+        ((0xAA55, -1), True, 0xFFFF),
+        ((0, 1), False, 1),
+        (None, False, 0),
+    ],
+)
+def test_inverter_info_remote_dispatch(
+    any_inverter_info: InverterInfo, words: tuple[int, int] | None, enabled: bool, version: int
+) -> None:
+    info = replace(any_inverter_info, remote_dispatch=words)
+
+    assert info.is_remote_dispatch_enabled is enabled
+    assert info.remote_dispatch_version == version
+
+
+@pytest.mark.parametrize(
     "energy_storage_control,expected",
     [
         ("0", True),
@@ -39,24 +57,6 @@ def test_inverter_info_is_tou_v2_enabled(
 ) -> None:
     inverter = replace(any_inverter_info, tou_v2_mode=tou_v2_mode)
     assert inverter.is_tou_v2_enabled == expected
-
-
-@pytest.mark.parametrize(
-    "remote_dispatch,enabled,version",
-    [
-        ((0xAA55, 0), True, 0),
-        ((0xAA55, 1), True, 1),
-        ((0x0, 0), False, 0),
-        ((0x0, 1), False, 1),
-        (None, False, InverterInfo.REMOTE_DISPATCH_VERSION_DEFAULT),
-    ],
-)
-def test_inverter_info_remote_dispatch(
-    any_inverter_info: InverterInfo, remote_dispatch: tuple[int, int] | None, enabled: bool, version: int
-) -> None:
-    inverter = replace(any_inverter_info, remote_dispatch=remote_dispatch)
-    assert inverter.is_remote_dispatch_enabled == enabled
-    assert inverter.remote_dispatch_version == version
 
 
 @pytest.mark.parametrize(

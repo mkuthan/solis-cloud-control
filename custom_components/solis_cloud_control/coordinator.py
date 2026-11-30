@@ -10,8 +10,6 @@ from custom_components.solis_cloud_control.services.cid_service import CidServic
 from custom_components.solis_cloud_control.services.register_service import RegisterServiceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
@@ -61,7 +59,7 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
     async def _async_update_data(self) -> SolisCloudControlData:
         try:
             cids = await self._cid_service.read_all()
-            remote_dispatch = await self._register_service.read_all()
+            remote_dispatch = await self._register_service.read_remote_dispatch()
             data = SolisCloudControlData(cids=cids, remote_dispatch=remote_dispatch)
             _LOGGER.debug("Data read from API: %s", data)
             return data
@@ -83,17 +81,13 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
         finally:
             await self.async_request_refresh()
 
-    async def async_update_dispatch(self, edit: Callable[[RemoteDispatch], RemoteDispatch]) -> None:
-        await self._publish_dispatch(await self._register_service.update(edit))
+    async def async_update_dispatch(self, updated: RemoteDispatch) -> None:
+        data = self.data
+        if data is None or data.remote_dispatch is None:
+            raise RegisterServiceError("Remote Dispatch state is not available")
 
-    async def async_start_dispatch(self) -> None:
-        await self._publish_dispatch(await self._register_service.start())
-
-    async def async_stop_dispatch(self) -> None:
-        await self._publish_dispatch(await self._register_service.stop())
-
-    async def _publish_dispatch(self, dispatch: RemoteDispatch) -> None:
-        if dispatch == self.data.remote_dispatch:
+        if updated == data.remote_dispatch:
             return
+        dispatch = await self._register_service.write_remote_dispatch(updated)
         self.async_set_updated_data(replace(self.data, remote_dispatch=dispatch))
         await self.async_request_refresh()

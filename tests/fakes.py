@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from custom_components.solis_cloud_control.api.solis_api_protocol import DEFAULT_MAX_RETRY_TIME_SECONDS
-from custom_components.solis_cloud_control.utils.modbus import parse_write_registers_frame
+from custom_components.solis_cloud_control.utils.modbus import RegisterWrite
 
 
 @dataclass
@@ -81,8 +81,8 @@ class FakeSolisApiClient:
         if self.control_at_command_error is not None:
             raise self.control_at_command_error
 
-        address, words = parse_write_registers_frame(frame)
-        self.registers.update({address + offset: word for offset, word in enumerate(words)})
+        write = RegisterWrite.from_rtu_frame(frame)
+        self.registers.update({write.address + offset: word for offset, word in enumerate(write.words)})
 
     async def inverter_list(
         self,

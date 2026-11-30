@@ -66,16 +66,18 @@ async def _create_inverter_info(api_client: SolisCloudControlApiProtocol, invert
         parallel_number=_get_inverter_detail(inverter_details, "parallelNumber"),
         parallel_battery=_get_inverter_detail(inverter_details, "parallelBattery"),
         tou_v2_mode=None,
-        remote_dispatch=None,
     )
 
     if not inverter_info.is_string_inverter:
         tou_v2_mode = await api_client.read(inverter_sn, 6798, _MAX_RETRY_TIME_SECONDS)
-        inverter_info = replace(inverter_info, tou_v2_mode=tou_v2_mode)
-
-    if not inverter_info.is_string_inverter:
-        remote_dispatch = await api_client.read_registers(inverter_sn, 34502, "04", 2, _MAX_RETRY_TIME_SECONDS)
-        inverter_info = replace(inverter_info, remote_dispatch=tuple(remote_dispatch))
+        remote_dispatch_signature, remote_dispatch_version = await api_client.read_registers(
+            inverter_sn, 34502, "04", 2, _MAX_RETRY_TIME_SECONDS
+        )
+        inverter_info = replace(
+            inverter_info,
+            tou_v2_mode=tou_v2_mode,
+            remote_dispatch=(remote_dispatch_signature, remote_dispatch_version),
+        )
 
     return inverter_info
 
@@ -103,18 +105,21 @@ def _create_hybrid_inverter(inverter_info: InverterInfo) -> Inverter:
         charge_discharge_slots = None
         charge_discharge_settings = InverterChargeDischargeSettings()
 
-    known_remote_dispatch = inverter_info.is_remote_dispatch_enabled and inverter_info.remote_dispatch_version in (
-        1,
-        2,
-        3,
-    )
-    max_power = int(inverter_info.max_export_power)
-    remote_dispatch_realtime = InverterRemoteDispatchCommand(max_power=max_power) if known_remote_dispatch else None
-    remote_dispatch_periods = InverterRemoteDispatchPeriods(max_power=max_power) if known_remote_dispatch else None
-    remote_dispatch_master = InverterRemoteDispatchMaster() if known_remote_dispatch else None
-    remote_dispatch_failsafe = InverterRemoteDispatchFailsafe() if known_remote_dispatch else None
-    remote_dispatch_import_limit = InverterRemoteDispatchPowerLimit() if known_remote_dispatch else None
-    remote_dispatch_export_limit = InverterRemoteDispatchPowerLimit() if known_remote_dispatch else None
+    if inverter_info.is_remote_dispatch_enabled:
+        max_power = int(inverter_info.max_export_power)
+        remote_dispatch_realtime = InverterRemoteDispatchCommand(max_power=max_power)
+        remote_dispatch_periods = InverterRemoteDispatchPeriods(max_power=max_power)
+        remote_dispatch_master = InverterRemoteDispatchMaster()
+        remote_dispatch_failsafe = InverterRemoteDispatchFailsafe()
+        remote_dispatch_import_limit = InverterRemoteDispatchPowerLimit()
+        remote_dispatch_export_limit = InverterRemoteDispatchPowerLimit()
+    else:
+        remote_dispatch_realtime = None
+        remote_dispatch_periods = None
+        remote_dispatch_master = None
+        remote_dispatch_failsafe = None
+        remote_dispatch_import_limit = None
+        remote_dispatch_export_limit = None
 
     max_export_power = InverterMaxExportPower(
         max_value=inverter_info.max_export_power, scale=inverter_info.max_export_power_scale

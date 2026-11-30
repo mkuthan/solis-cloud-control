@@ -15,7 +15,18 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant,  # noqa: ARG001
     config_entry: SolisCloudControlConfigEntry,
 ) -> dict:
+    coordinator_data = config_entry.runtime_data.coordinator.data
+    cids = dict(coordinator_data.cids)
+
+    if coordinator_data.remote_dispatch is not None:
+        remote_dispatch = coordinator_data.remote_dispatch.to_diagnostic()
+    else:
+        remote_dispatch = None
+
     return {
         "inverter_info": async_redact_data(asdict(config_entry.runtime_data.inverter.info), _TO_REDACT),
-        "coordinator_data": asdict(config_entry.runtime_data.coordinator.data),
+        "coordinator_data": {
+            "cids": cids,
+            "remote_dispatch": remote_dispatch,
+        },
     }

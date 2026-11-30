@@ -546,15 +546,15 @@ class RemoteDispatchMasterSwitch(RemoteDispatchEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
         _LOGGER.info("Turn on '%s'", self.name)
-        await self.coordinator.async_start_dispatch()
+        await self.coordinator.async_update_dispatch(self._require_dispatch().start())
 
     async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
         _LOGGER.info("Turn off '%s'", self.name)
-        await self.coordinator.async_stop_dispatch()
+        await self.coordinator.async_update_dispatch(self._require_dispatch().stop())
 
     def _update_attrs(self) -> None:
         dispatch = self.dispatch
-        self._attr_is_on = dispatch.settings.enabled if dispatch is not None and dispatch.settings is not None else None
+        self._attr_is_on = dispatch.settings.enabled if dispatch is not None else None
 
 
 class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
@@ -577,10 +577,12 @@ class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
 
     async def _set_enabled(self, enabled: bool) -> None:
         _LOGGER.info("Set '%s' to %s", self.name, enabled)
+        dispatch = self._require_dispatch()
         if self.limit_type == "import":
-            await self.coordinator.async_update_dispatch(lambda dispatch: dispatch.with_import_limit_enabled(enabled))
+            updated = dispatch.with_import_limit_enabled(enabled)
         else:
-            await self.coordinator.async_update_dispatch(lambda dispatch: dispatch.with_export_limit_enabled(enabled))
+            updated = dispatch.with_export_limit_enabled(enabled)
+        await self.coordinator.async_update_dispatch(updated)
 
     def _update_attrs(self) -> None:
         dispatch = self.dispatch
@@ -588,6 +590,6 @@ class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
         if settings is None:
             self._attr_is_on = None
         elif self.limit_type == "import":
-            self._attr_is_on = settings.import_limit_enabled
+            self._attr_is_on = settings.import_limit.enabled
         else:
-            self._attr_is_on = settings.export_limit_enabled
+            self._attr_is_on = settings.export_limit.enabled

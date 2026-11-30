@@ -7,7 +7,8 @@ import aiohttp
 from custom_components.solis_cloud_control.api.solis_api_client import SolisCloudControlApiClient
 from custom_components.solis_cloud_control.const import API_BASE_URL
 from custom_components.solis_cloud_control.domain import remote_dispatch
-from custom_components.solis_cloud_control.utils.modbus import build_write_registers_frame
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
+from custom_components.solis_cloud_control.utils.modbus import to_u16
 
 #
 # uv run -m scripts.remote_dispatch_tester
@@ -28,29 +29,30 @@ if __name__ == "__main__":
                 session=session,
             )
 
-            input_registers = await client.read_registers(
+            signature, raw_version = await client.read_registers(
                 inverter_sn,
-                remote_dispatch.INPUT_START,
+                34502,
                 function_code="04",
-                register_number=remote_dispatch.INPUT_COUNT,
+                register_number=2,
             )
 
-            capabilities = remote_dispatch.decode_capabilities(input_registers)
-            holding_registers = []
-            if capabilities.known_version:
-                holding_registers = await client.read_registers(
-                    inverter_sn,
-                    remote_dispatch.HOLDING_START,
-                    function_code="03",
-                    register_number=remote_dispatch.HOLDING_COUNT,
-                )
+            if to_u16(signature) != InverterInfo.REMOTE_DISPATCH_MODE:
+                print("Remote Dispatch is not supported")
+                return
 
-            dispatch = remote_dispatch.RemoteDispatch.create(input_registers, holding_registers)
-            print(f"Version: {dispatch.capabilities.version}")
+            version = to_u16(raw_version)
+            print(f"Version: {version}")
+            if version not in remote_dispatch.RemoteDispatch.SUPPORTED_VERSIONS:
+                return
 
-            if dispatch.capabilities.known_version:
-                write = remote_dispatch.encode_stop(holding_registers)
-                frame = build_write_registers_frame(write.address, write.words)
-                await client.control_at_command(inverter_sn, frame)
+            holding_registers = await client.read_registers(
+                inverter_sn,
+                remote_dispatch.HOLDING_START,
+                function_code="03",
+                register_number=remote_dispatch.HOLDING_COUNT,
+            )
+            dispatch = remote_dispatch.RemoteDispatch.from_holding_registers(version, holding_registers)
+            for write in dispatch.stop().register_writes():
+                await client.control_at_command(inverter_sn, write.to_rtu_frame())
 
     asyncio.run(_run_script())

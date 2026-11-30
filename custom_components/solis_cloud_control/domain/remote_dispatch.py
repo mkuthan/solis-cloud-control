@@ -1,14 +1,19 @@
-"""Remote Dispatch domain values and private Solis register mapping."""
+"""Remote Dispatch values and the Solis holding-register layout."""
 
-from dataclasses import dataclass, replace
-from datetime import time as _time
+from dataclasses import asdict, dataclass, field, replace
+from datetime import time
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
-from custom_components.solis_cloud_control.utils import modbus as _modbus
+from custom_components.solis_cloud_control.utils import modbus
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
+
+
+# Solis hybrid protocol Ver3.5, §6.2.1.
+HOLDING_START = 44100
+HOLDING_COUNT = 100
 
 
 class DispatchMode(StrEnum):
@@ -20,98 +25,75 @@ class DispatchMode(StrEnum):
     FEED_IN_PRIORITY = "feed_in_priority"
 
 
-class DispatchRunningState(StrEnum):
-    STOPPED = "stopped"
-    STANDBY = "standby"
-    REALTIME = "realtime"
-    SCHEDULED = "scheduled"
-
-
-class DispatchFunction(StrEnum):
-    PV_SHUTDOWN = "pv_shutdown"
-    DIGITAL_OUTPUT_CLOSED = "digital_output_closed"
-    ALLOW_GRID_CHARGE = "allow_grid_charge"
-    OFF_GRID_BATTERY_STANDBY = "off_grid_battery_standby"
-    BATTERY_RESERVE_ENABLED = "battery_reserve_enabled"
-    DISABLE_DISCHARGE = "disable_discharge"
-    DEMAND_CONTROL_ENABLED = "demand_control_enabled"
-    PV_LIMIT_ENABLED = "pv_limit_enabled"
-
-
-@dataclass(frozen=True)
-class DispatchCapabilities:
-    supported: bool
-    version: int | None
-
-    @property
-    def known_version(self) -> bool:
-        return self.supported and self.version in (1, 2, 3)
-
-    @property
-    def supports_battery_reserve(self) -> bool:
-        return self.supported and self.version in (2, 3)
-
-    @property
-    def supports_discharge_prohibition(self) -> bool:
-        return self.supports_battery_reserve
-
-    @property
-    def supports_demand_control(self) -> bool:
-        return self.supports_battery_reserve
-
-    @property
-    def supports_pv_limit(self) -> bool:
-        return self.supported and self.version == 3
-
-    @property
-    def supported_modes(self) -> tuple[DispatchMode, ...]:
-        if not self.known_version:
-            return ()
-        base = (
-            DispatchMode.BATTERY_HOLD,
-            DispatchMode.BATTERY_POWER,
-            DispatchMode.GRID_POWER,
-            DispatchMode.GRID_PORT_POWER,
-        )
-        if self.version in (2, 3):
-            return (*base, DispatchMode.SELF_CONSUMPTION, DispatchMode.FEED_IN_PRIORITY)
-        return base
-
-
-@dataclass(frozen=True)
-class DispatchStatus:
-    state: DispatchRunningState | None
-    active_mode: DispatchMode | None
-
-
 @dataclass(frozen=True)
 class DispatchPowerLimit:
+    _DEFAULT: ClassVar[int] = 0xFFFF
+    _STEP_W: ClassVar[int] = 100
+
     enabled: bool
     watts: int | None  # None means the inverter's default
+
+    @classmethod
+    def _decode(cls, enabled: bool, word: int) -> DispatchPowerLimit:
+        return cls(enabled, None if word == cls._DEFAULT else word * cls._STEP_W)
+
+    def _encode_watts(self) -> int:
+        if self.watts is None:
+            return self._DEFAULT
+        maximum = (self._DEFAULT - 1) * self._STEP_W
+        if type(self.watts) is not int or not 0 <= self.watts <= maximum or self.watts % self._STEP_W:
+            raise ValueError(f"Power limit must be 0 to {maximum} W in {self._STEP_W} W steps")
+        return self.watts // self._STEP_W
 
 
 @dataclass(frozen=True)
 class DispatchSettings:
+    _MASTER_WORD: ClassVar[int] = 0
+    _FAILSAFE_WORD: ClassVar[int] = 1
+    _LIMIT_SWITCHES_WORD: ClassVar[int] = 2
+    _IMPORT_ENABLED: ClassVar[int] = 1 << 0
+    _EXPORT_ENABLED: ClassVar[int] = 1 << 1
+
     enabled: bool | None
     failsafe_minutes: int
     import_limit: DispatchPowerLimit
     export_limit: DispatchPowerLimit
 
-    @property
-    def import_limit_enabled(self) -> bool:
-        return self.import_limit.enabled
+    @classmethod
+    def _decode(cls, words: Sequence[int]) -> DispatchSettings:
+        master, failsafe, switches, import_limit, export_limit = words
+        return cls(
+            enabled=bool(master) if master in (0, 1) else None,
+            failsafe_minutes=failsafe,
+            import_limit=DispatchPowerLimit._decode(bool(switches & cls._IMPORT_ENABLED), import_limit),
+            export_limit=DispatchPowerLimit._decode(bool(switches & cls._EXPORT_ENABLED), export_limit),
+        )
 
-    @property
-    def import_limit_watts(self) -> int | None:
-        return self.import_limit.watts
+    def _encode_edit(self, before: DispatchSettings, words: list[int]) -> list[int]:
+        if before.enabled is not self.enabled:
+            raise ValueError("Use the start or stop operation to change the master switch")
 
-    @property
-    def export_limit_enabled(self) -> bool:
-        return self.export_limit.enabled
+        failsafe_changed = before.failsafe_minutes != self.failsafe_minutes
+        if failsafe_changed or type(self.failsafe_minutes) is not int or (self.enabled and self != before):
+            self._validate_failsafe()
+            words[self._FAILSAFE_WORD] = self.failsafe_minutes
 
-    @property
-    def export_limit_watts(self) -> int | None:
-        return self.export_limit.watts
+        for index, flag, old, new in (
+            (3, self._IMPORT_ENABLED, before.import_limit, self.import_limit),
+            (4, self._EXPORT_ENABLED, before.export_limit, self.export_limit),
+        ):
+            if old.enabled is not new.enabled:
+                if not isinstance(new.enabled, bool):
+                    raise ValueError("Power limit switch must be on or off")
+                switches = words[self._LIMIT_SWITCHES_WORD]
+                words[self._LIMIT_SWITCHES_WORD] = switches | flag if new.enabled else switches & ~flag
+            if old.watts != new.watts or (new.watts is not None and type(new.watts) is not int):
+                words[index] = new._encode_watts()
+        return words
+
+    def _validate_failsafe(self) -> None:
+        if type(self.failsafe_minutes) is not int or not 1 <= self.failsafe_minutes <= 1440:
+            raise ValueError("Dispatch failsafe must be 1 to 1440 whole minutes")
 
 
 @dataclass(frozen=True)
@@ -127,649 +109,342 @@ class DispatchFunctions:
     demand_control_enabled: bool | None = None
     pv_limit_enabled: bool | None = None
 
-    def value_of(self, function: DispatchFunction) -> bool | None:
-        return getattr(self, function.value)
+    @classmethod
+    def _decode(cls, word: int, version: int) -> DispatchFunctions:
+        def directive(shift: int, true_code: int = 2) -> bool | None:
+            code = (word >> shift) & 0b11
+            return code == true_code if code in (1, 2) else None
 
-    def with_function(self, function: DispatchFunction, enabled: bool) -> DispatchFunctions:
-        if not isinstance(enabled, bool):
-            raise ValueError("Dispatch function must be on or off")
-        return replace(self, **{function.value: enabled})
+        supports_v2_directives = version >= 2
+        return cls(
+            pv_shutdown=directive(0),
+            digital_output_closed=directive(2),
+            allow_grid_charge=directive(4, true_code=1),
+            off_grid_battery_standby=directive(6),
+            battery_reserve_enabled=directive(8) if supports_v2_directives else None,
+            disable_discharge=directive(10) if supports_v2_directives else None,
+            demand_control_enabled=directive(12) if supports_v2_directives else None,
+            pv_limit_enabled=directive(14) if version >= 3 else None,
+        )
+
+    def _encode_edit(self, before: DispatchFunctions, word: int, version: int) -> int:
+        supports_v2_directives = version >= 2
+        for shift, old, new, supported in (
+            (0, before.pv_shutdown, self.pv_shutdown, True),
+            (2, before.digital_output_closed, self.digital_output_closed, True),
+            (4, before.allow_grid_charge, self.allow_grid_charge, True),
+            (6, before.off_grid_battery_standby, self.off_grid_battery_standby, True),
+            (8, before.battery_reserve_enabled, self.battery_reserve_enabled, supports_v2_directives),
+            (10, before.disable_discharge, self.disable_discharge, supports_v2_directives),
+            (12, before.demand_control_enabled, self.demand_control_enabled, supports_v2_directives),
+            (14, before.pv_limit_enabled, self.pv_limit_enabled, version >= 3),
+        ):
+            if old is new:
+                continue
+            if not supported:
+                raise ValueError("Dispatch function is not supported by this inverter version")
+            if not isinstance(new, bool):
+                # Codes 0 and 3 are ignored by the inverter, not a way to clear a switch.
+                raise ValueError("Set the dispatch function explicitly to on or off")
+            # Grid charging uses the opposite polarity from the other directives.
+            true_code = 1 if shift == 4 else 2
+            code = true_code if new else 3 - true_code
+            word = (word & ~(0b11 << shift)) | (code << shift)
+        return word
 
 
 @dataclass(frozen=True)
 class DispatchCommand:
+    _MODES: ClassVar[dict[int, DispatchMode]] = {
+        1: DispatchMode.BATTERY_HOLD,
+        2: DispatchMode.BATTERY_POWER,
+        3: DispatchMode.GRID_POWER,
+        4: DispatchMode.GRID_PORT_POWER,
+        5: DispatchMode.SELF_CONSUMPTION,
+        6: DispatchMode.FEED_IN_PRIORITY,
+    }
+    _MODE_CODES: ClassVar[dict[DispatchMode, int]] = {mode: code for code, mode in _MODES.items()}
+    _POWER_STEP_W: ClassVar[int] = 10
+    _PV_STEPS_PER_PERCENT: ClassVar[int] = 100
+
     mode: DispatchMode | None
     power_w: int = 0  # Positive watts charge the battery or export; negative watts discharge or import
     functions: DispatchFunctions = DispatchFunctions()
     soc_min_pct: int = 0
     soc_max_pct: int = 100
-    reserve_soc_pct: int | None = None  # 1 percentage point steps
-    pv_limit_pct: float | None = None  # 0.01 percentage point steps
+    reserve_soc_pct: int | None = None
+    pv_limit_pct: float | None = None
+
+    _WORD_COUNTS: ClassVar[dict[int, int]] = {1: 6, 2: 7, 3: 8}
 
     @classmethod
-    def battery_charge(cls, power_w: int) -> DispatchCommand:
-        if power_w < 0:
-            raise ValueError("Charge power must be a non-negative magnitude")
-        return cls(DispatchMode.BATTERY_POWER, power_w)
+    def _supports_mode(cls, mode: DispatchMode | None, version: int) -> bool:
+        return isinstance(mode, DispatchMode) and (version >= 2 or cls._MODE_CODES[mode] <= 4)
 
     @classmethod
-    def battery_discharge(cls, power_w: int) -> DispatchCommand:
-        if power_w < 0:
-            raise ValueError("Discharge power must be a non-negative magnitude")
-        return cls(DispatchMode.BATTERY_POWER, -power_w)
+    def _decode(cls, words: Sequence[int], version: int) -> DispatchCommand:
+        mode, power_high, power_low, functions, soc_min, soc_max, *setpoints = words
+        return cls(
+            mode=cls._MODES.get(mode),
+            power_w=modbus.unpack_s32(power_high, power_low) * cls._POWER_STEP_W,
+            functions=DispatchFunctions._decode(functions, version),
+            soc_min_pct=soc_min,
+            soc_max_pct=soc_max,
+            reserve_soc_pct=setpoints[0] if version >= 2 else None,
+            pv_limit_pct=setpoints[1] / cls._PV_STEPS_PER_PERCENT if version >= 3 else None,
+        )
+
+    def _encode_edit(self, before: DispatchCommand, words: list[int], version: int) -> list[int]:
+        if before.mode is not self.mode:
+            if self.mode is None or not self._supports_mode(self.mode, version):
+                raise ValueError("Unsupported Remote Dispatch mode")
+            words[0] = self._MODE_CODES[self.mode]
+
+        if before.power_w != self.power_w or type(self.power_w) is not int:
+            step = self._POWER_STEP_W
+            minimum, maximum = -(1 << 31) * step, ((1 << 31) - 1) * step
+            if type(self.power_w) is not int or not minimum <= self.power_w <= maximum or self.power_w % step:
+                raise ValueError(f"Power must be {minimum} to {maximum} W in {step} W steps")
+            words[1], words[2] = modbus.pack_s32(self.power_w // step)
+
+        words[3] = self.functions._encode_edit(before.functions, words[3], version)
+        bounds_changed = (before.soc_min_pct, before.soc_max_pct) != (self.soc_min_pct, self.soc_max_pct)
+        if bounds_changed or type(self.soc_min_pct) is not int or type(self.soc_max_pct) is not int:
+            self._validate_soc_bounds()
+            words[4], words[5] = self.soc_min_pct, self.soc_max_pct
+
+        reserve = self.reserve_soc_pct
+        reserve_changed = before.reserve_soc_pct != reserve or (reserve is not None and type(reserve) is not int)
+        if reserve_changed or (
+            self.functions.battery_reserve_enabled and (bounds_changed or not before.functions.battery_reserve_enabled)
+        ):
+            if version < 2:
+                raise ValueError("Battery reserve requires Remote Dispatch V2 or V3")
+            words[6] = self._validated_reserve_soc()
+
+        pv_limit = self.pv_limit_pct
+        if (
+            before.pv_limit_pct != pv_limit
+            or (pv_limit is not None and type(pv_limit) not in (int, float))
+            or (self.functions.pv_limit_enabled and not before.functions.pv_limit_enabled)
+        ):
+            if version < 3:
+                raise ValueError("PV limiting requires Remote Dispatch V3")
+            words[7] = round(self._validated_pv_limit() * self._PV_STEPS_PER_PERCENT)
+        return words
+
+    def _validate_soc_bounds(self) -> None:
+        low, high = self.soc_min_pct, self.soc_max_pct
+        if type(low) is not int or type(high) is not int or not 0 <= low < high <= 100:
+            raise ValueError("Dispatch SOC bounds must be whole percentages with 0 <= min < max <= 100")
+
+    def _validated_reserve_soc(self) -> int:
+        reserve = self.reserve_soc_pct
+        if reserve is None:
+            raise ValueError("Set battery reserve SOC before enabling it")
+        # The lower hardware limit (over-discharge SOC) is outside the dispatch registers.
+        if type(reserve) is not int or not 0 <= reserve <= self.soc_max_pct:
+            raise ValueError("Battery reserve SOC must be a whole percentage up to the SOC ceiling")
+        return reserve
+
+    def _validated_pv_limit(self) -> float:
+        percent = self.pv_limit_pct
+        if percent is None:
+            raise ValueError("Set PV limit before enabling it")
+        if type(percent) not in (int, float) or not 0 <= percent <= 100 or percent != round(percent, 2):
+            raise ValueError("PV limit must be 0 to 100% in 0.01% steps")
+        return percent
 
 
 @dataclass(frozen=True)
 class DispatchPeriod:
+    _HEADER_WORD_COUNT: ClassVar[int] = 3
+
     enabled: bool | None
-    start: _time | None
-    end: _time | None
+    start: time | None
+    end: time | None
     command: DispatchCommand
 
+    @classmethod
+    def _decode(cls, words: Sequence[int], version: int) -> DispatchPeriod:
+        enabled, start, end, *command = words
+        return cls(
+            bool(enabled) if enabled in (0, 1) else None,
+            cls._decode_time(start),
+            cls._decode_time(end),
+            DispatchCommand._decode(command, version),
+        )
 
-@dataclass(frozen=True)
-class RegisterWrite:
-    """One contiguous block of holding registers to write."""
+    def _encode_edit(self, before: DispatchPeriod, words: list[int], version: int) -> list[int]:
+        if before.enabled is not self.enabled:
+            if not isinstance(self.enabled, bool):
+                raise ValueError("Dispatch period switch must be on or off")
+            words[0] = int(self.enabled)
 
-    address: int
-    words: tuple[int, ...]
+        if self.enabled:
+            if self.start is None or self.end is None:
+                raise ValueError("Set the dispatch period start and end before enabling it")
+            if not self.command._supports_mode(self.command.mode, version):
+                raise ValueError("Set a supported mode before activating the dispatch command")
+            self.command._validate_soc_bounds()
+            if self.command.functions.battery_reserve_enabled:
+                self.command._validated_reserve_soc()
+            if self.command.functions.pv_limit_enabled:
+                self.command._validated_pv_limit()
+
+        if self.enabled or before.start != self.start:
+            words[1] = self._encode_time(self.start)
+        if self.enabled or before.end != self.end:
+            words[2] = self._encode_time(self.end)
+        words[self._HEADER_WORD_COUNT :] = self.command._encode_edit(
+            before.command, words[self._HEADER_WORD_COUNT :], version
+        )
+        return words
+
+    @staticmethod
+    def _decode_time(word: int) -> time | None:
+        hour, minute = word >> 8, word & 0xFF
+        return time(hour, minute) if hour < 24 and minute < 60 else None
+
+    @staticmethod
+    def _encode_time(value: time | None) -> int:
+        if not isinstance(value, time) or value.tzinfo is not None or value.second or value.microsecond:
+            raise ValueError("Dispatch time must be an inverter-local time in whole minutes")
+        return (value.hour << 8) | value.minute
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class RemoteDispatch:
-    capabilities: DispatchCapabilities
-    status: DispatchStatus | None = None
-    settings: DispatchSettings | None = None
-    realtime: DispatchCommand | None = None
-    periods: tuple[DispatchPeriod, ...] = ()
+    """A holding-register snapshot with validated edits and a baseline for write planning."""
 
-    @staticmethod
-    def create(input_registers: Sequence[int], holding_registers: Sequence[int]) -> RemoteDispatch:
-        """Decode one snapshot. No holding registers are needed for unsupported hardware or versions."""
-        capabilities = decode_capabilities(input_registers)
-        if not capabilities.known_version:
-            return RemoteDispatch(capabilities)
+    SUPPORTED_VERSIONS: ClassVar[frozenset[int]] = frozenset(DispatchCommand._WORD_COUNTS)
+    _SETTINGS_COUNT: ClassVar[int] = 5
+    _REALTIME_OFFSET: ClassVar[int] = _SETTINGS_COUNT
+    # Periods 2–6 share period 1's layout despite the stale reserved labels in §6.2.1.
+    _PERIOD_OFFSET: ClassVar[int] = 16
+    _PERIOD_STRIDE: ClassVar[int] = 14
+    _PERIOD_COUNT: ClassVar[int] = 6
+    _PERIOD_OFFSETS: ClassVar[range] = range(
+        _PERIOD_OFFSET, _PERIOD_OFFSET + _PERIOD_STRIDE * _PERIOD_COUNT, _PERIOD_STRIDE
+    )
 
-        status_word = input_registers[2] & 0xFFFF
-        state = _RUNNING_STATES.get(status_word & 0xFF)
-        active_mode = _MODES.get(status_word >> 8) if capabilities.version in (2, 3) else None
-        return _decode_holding(holding_registers, capabilities, DispatchStatus(state, active_mode))
+    version: int
+    settings: DispatchSettings
+    realtime: DispatchCommand
+    periods: tuple[DispatchPeriod, ...]
+    _holding: tuple[int, ...] = field(repr=False)
+    _original_holding: tuple[int, ...] = field(repr=False, compare=False)
 
-    @staticmethod
-    def from_registers(
-        registers: Mapping[int, int | None], capabilities: DispatchCapabilities
-    ) -> RemoteDispatch | None:
-        """Decode the holding block from cached registers; None when the layout is unknown or incomplete."""
-        if not capabilities.known_version:
-            return None
-        holding_registers = holding_from_registers(registers)
-        if holding_registers is None:
-            return None
-        return _decode_holding(holding_registers, capabilities, None)
+    def __init__(self, version: int, words: Sequence[int]) -> None:
+        if type(version) is not int or version not in self.SUPPORTED_VERSIONS:
+            raise ValueError("Unsupported Remote Dispatch version")
+        if len(words) != HOLDING_COUNT:
+            raise ValueError(f"Expected {HOLDING_COUNT} Remote Dispatch holding registers")
+
+        # SolisCloud may return signed words for unsigned fields.
+        holding = tuple(map(modbus.to_u16, words))
+        command_count = DispatchCommand._WORD_COUNTS[version]
+        realtime = holding[self._REALTIME_OFFSET : self._REALTIME_OFFSET + command_count]
+        period_word_count = DispatchPeriod._HEADER_WORD_COUNT + command_count
+        periods = tuple(
+            DispatchPeriod._decode(holding[offset : offset + period_word_count], version)
+            for offset in self._PERIOD_OFFSETS
+        )
+        object.__setattr__(self, "version", version)
+        object.__setattr__(self, "settings", DispatchSettings._decode(holding[: self._SETTINGS_COUNT]))
+        object.__setattr__(self, "realtime", DispatchCommand._decode(realtime, version))
+        object.__setattr__(self, "periods", periods)
+        object.__setattr__(self, "_holding", holding)
+        object.__setattr__(self, "_original_holding", holding)
+
+    @classmethod
+    def from_holding_registers(cls, version: int, words: Sequence[int]) -> RemoteDispatch:
+        return cls(version, words)
+
+    def to_diagnostic(self) -> dict[str, object]:
+        return {
+            "version": self.version,
+            "settings": asdict(self.settings),
+            "realtime": asdict(self.realtime),
+            "periods": tuple(asdict(period) for period in self.periods),
+        }
+
+    def register_writes(self) -> tuple[modbus.RegisterWrite, ...]:
+        """Return changed blocks relative to the last read or acknowledged write."""
+        if self._holding == self._original_holding:
+            return ()
+
+        command_count = DispatchCommand._WORD_COUNTS[self.version]
+        blocks = (
+            (0, self._SETTINGS_COUNT),
+            (self._REALTIME_OFFSET, command_count),
+            *((offset, DispatchPeriod._HEADER_WORD_COUNT + command_count) for offset in self._PERIOD_OFFSETS),
+        )
+        writes = []
+        for offset, count in blocks:
+            words = self._holding[offset : offset + count]
+            if words != self._original_holding[offset : offset + count]:
+                writes.append(modbus.RegisterWrite(HOLDING_START + offset, words))
+        return tuple(writes)
+
+    def as_written(self) -> RemoteDispatch:
+        if self._holding == self._original_holding:
+            return self
+        return RemoteDispatch(self.version, self._holding)
+
+    def start(self) -> RemoteDispatch:
+        self.settings._validate_failsafe()
+        return self._with_holding_block(DispatchSettings._MASTER_WORD, (1,))
+
+    def stop(self) -> RemoteDispatch:
+        return self._with_holding_block(DispatchSettings._MASTER_WORD, (0,))
+
+    def with_settings(self, settings: DispatchSettings) -> RemoteDispatch:
+        words = list(self._holding[: self._SETTINGS_COUNT])
+        return self._with_holding_block(0, settings._encode_edit(self.settings, words))
+
+    def with_failsafe_minutes(self, minutes: int) -> RemoteDispatch:
+        settings = replace(self.settings, failsafe_minutes=minutes)
+        settings._validate_failsafe()
+        return self._with_holding_block(DispatchSettings._FAILSAFE_WORD, (minutes,))
+
+    def with_import_limit_enabled(self, enabled: bool) -> RemoteDispatch:
+        return self.with_settings(
+            replace(self.settings, import_limit=replace(self.settings.import_limit, enabled=enabled))
+        )
+
+    def with_import_limit_watts(self, watts: int | None) -> RemoteDispatch:
+        return self.with_settings(replace(self.settings, import_limit=replace(self.settings.import_limit, watts=watts)))
+
+    def with_export_limit_enabled(self, enabled: bool) -> RemoteDispatch:
+        return self.with_settings(
+            replace(self.settings, export_limit=replace(self.settings.export_limit, enabled=enabled))
+        )
+
+    def with_export_limit_watts(self, watts: int | None) -> RemoteDispatch:
+        return self.with_settings(replace(self.settings, export_limit=replace(self.settings.export_limit, watts=watts)))
+
+    def with_realtime(self, command: DispatchCommand) -> RemoteDispatch:
+        offset = self._REALTIME_OFFSET
+        words = list(self._holding[offset : offset + DispatchCommand._WORD_COUNTS[self.version]])
+        return self._with_holding_block(offset, command._encode_edit(self.realtime, words, self.version))
 
     def period(self, number: int) -> DispatchPeriod:
-        if type(number) is not int or not 1 <= number <= len(self.periods):
+        if type(number) is not int or not 1 <= number <= self._PERIOD_COUNT:
             raise ValueError(f"Dispatch period {number} is not available")
         return self.periods[number - 1]
 
-    def with_settings(self, settings: DispatchSettings) -> RemoteDispatch:
-        return replace(self, settings=settings)
-
-    def with_failsafe_minutes(self, minutes: int) -> RemoteDispatch:
-        settings = self._require_settings()
-        _validate_failsafe_minutes(minutes)
-        return self.with_settings(replace(settings, failsafe_minutes=minutes))
-
-    def with_import_limit_enabled(self, enabled: bool) -> RemoteDispatch:
-        settings = self._require_settings()
-        _validate_switch(enabled, "Power limit switch")
-        return self.with_settings(replace(settings, import_limit=replace(settings.import_limit, enabled=enabled)))
-
-    def with_import_limit_watts(self, watts: int | None) -> RemoteDispatch:
-        settings = self._require_settings()
-        _validate_limit_watts(watts)
-        return self.with_settings(replace(settings, import_limit=replace(settings.import_limit, watts=watts)))
-
-    def with_export_limit_enabled(self, enabled: bool) -> RemoteDispatch:
-        settings = self._require_settings()
-        _validate_switch(enabled, "Power limit switch")
-        return self.with_settings(replace(settings, export_limit=replace(settings.export_limit, enabled=enabled)))
-
-    def with_export_limit_watts(self, watts: int | None) -> RemoteDispatch:
-        settings = self._require_settings()
-        _validate_limit_watts(watts)
-        return self.with_settings(replace(settings, export_limit=replace(settings.export_limit, watts=watts)))
-
-    def _require_settings(self) -> DispatchSettings:
-        if self.settings is None:
-            raise ValueError("Remote Dispatch settings are not available")
-        return self.settings
-
-    def with_realtime(self, command: DispatchCommand) -> RemoteDispatch:
-        return replace(self, realtime=command)
-
-    def with_realtime_mode(self, mode: DispatchMode) -> RemoteDispatch:
-        command = self._require_realtime()
-        _validate_mode(mode, self.capabilities)
-        return self.with_realtime(replace(command, mode=mode))
-
-    def with_realtime_power(self, watts: int) -> RemoteDispatch:
-        command = self._require_realtime()
-        _validate_dispatch_power(watts)
-        return self.with_realtime(replace(command, power_w=watts))
-
-    def with_realtime_soc_bounds(self, min_pct: int, max_pct: int) -> RemoteDispatch:
-        command = self._require_realtime()
-        updated = replace(command, soc_min_pct=min_pct, soc_max_pct=max_pct)
-        _validate_soc_bounds(updated)
-        return self.with_realtime(updated)
-
-    def with_realtime_reserve_soc(self, pct: int) -> RemoteDispatch:
-        command = self._require_realtime()
-        _validate_reserve_soc(command, pct, self.capabilities)
-        return self.with_realtime(replace(command, reserve_soc_pct=pct))
-
-    def with_realtime_pv_limit(self, pct: float) -> RemoteDispatch:
-        command = self._require_realtime()
-        _validate_pv_limit(pct, self.capabilities)
-        return self.with_realtime(replace(command, pv_limit_pct=pct))
-
-    def with_realtime_function(self, function: DispatchFunction, enabled: bool) -> RemoteDispatch:
-        command = self._require_realtime()
-        _validate_function(command, function, enabled, self.capabilities)
-        return self.with_realtime(replace(command, functions=command.functions.with_function(function, enabled)))
-
     def with_period(self, number: int, period: DispatchPeriod) -> RemoteDispatch:
-        self.period(number)  # Validate before slicing; zero must not address the last period.
-        return replace(self, periods=(*self.periods[: number - 1], period, *self.periods[number:]))
-
-    def with_period_enabled(self, number: int, enabled: bool) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_switch(enabled, "Dispatch period switch")
-        if enabled:
-            if period.start is None or period.end is None:
-                raise ValueError("Set the dispatch period start and end before enabling it")
-            _validate_active_command(period.command, self.capabilities)
-        return self.with_period(number, replace(period, enabled=enabled))
-
-    def with_period_start(self, number: int, start: _time) -> RemoteDispatch:
-        _encode_time(start)
-        return self.with_period(number, replace(self.period(number), start=start))
-
-    def with_period_end(self, number: int, end: _time) -> RemoteDispatch:
-        _encode_time(end)
-        return self.with_period(number, replace(self.period(number), end=end))
-
-    def with_period_mode(self, number: int, mode: DispatchMode) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_mode(mode, self.capabilities)
-        return self.with_period(number, replace(period, command=replace(period.command, mode=mode)))
-
-    def with_period_power(self, number: int, watts: int) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_dispatch_power(watts)
-        return self.with_period(number, replace(period, command=replace(period.command, power_w=watts)))
-
-    def with_period_soc_bounds(self, number: int, min_pct: int, max_pct: int) -> RemoteDispatch:
-        period = self.period(number)
-        command = replace(period.command, soc_min_pct=min_pct, soc_max_pct=max_pct)
-        _validate_soc_bounds(command)
-        return self.with_period(number, replace(period, command=command))
-
-    def with_period_reserve_soc(self, number: int, pct: int) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_reserve_soc(period.command, pct, self.capabilities)
-        return self.with_period(number, replace(period, command=replace(period.command, reserve_soc_pct=pct)))
-
-    def with_period_pv_limit(self, number: int, pct: float) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_pv_limit(pct, self.capabilities)
-        return self.with_period(number, replace(period, command=replace(period.command, pv_limit_pct=pct)))
-
-    def with_period_function(self, number: int, function: DispatchFunction, enabled: bool) -> RemoteDispatch:
-        period = self.period(number)
-        _validate_function(period.command, function, enabled, self.capabilities)
-        functions = period.command.functions.with_function(function, enabled)
-        return self.with_period(number, replace(period, command=replace(period.command, functions=functions)))
-
-    def _require_realtime(self) -> DispatchCommand:
-        if self.realtime is None:
-            raise ValueError("Remote Dispatch real-time command is not available")
-        return self.realtime
-
-
-# Solis hybrid protocol Ver3.5, §6.2.1.
-INPUT_START = 34502
-INPUT_COUNT = 3
-HOLDING_START = 44100
-HOLDING_COUNT = 100
-
-_CAPABLE = 0xAA55
-_SETTINGS_COUNT = 5
-_REALTIME_START = 44105
-# §6.2.1 says periods 2–6 share period 1's layout, despite the stale reserved labels for their V2/V3 setpoints.
-_PERIOD_START = 44116
-_PERIOD_STRIDE = 14
-_PERIOD_COUNT = 6
-
-_MODE, _POWER_HIGH, _POWER_LOW, _FUNCTIONS, _SOC_MIN, _SOC_MAX, _RESERVE_SOC, _PV_LIMIT = range(8)
-_PERIOD_ENABLED, _PERIOD_START_TIME, _PERIOD_END_TIME, _PERIOD_COMMAND = range(4)
-_MASTER, _FAILSAFE, _LIMIT_SWITCHES, _IMPORT_LIMIT, _EXPORT_LIMIT = range(_SETTINGS_COUNT)
-_IMPORT_ENABLED = 1 << 0
-_EXPORT_ENABLED = 1 << 1
-_DEFAULT_LIMIT = 0xFFFF
-_LIMIT_STEP_W = 100
-_POWER_STEP_W = 10
-_PV_LIMIT_STEPS_PER_PERCENT = 100
-
-_MODES = {
-    1: DispatchMode.BATTERY_HOLD,
-    2: DispatchMode.BATTERY_POWER,
-    3: DispatchMode.GRID_POWER,
-    4: DispatchMode.GRID_PORT_POWER,
-    5: DispatchMode.SELF_CONSUMPTION,
-    6: DispatchMode.FEED_IN_PRIORITY,
-}
-_MODE_CODES = {mode: code for code, mode in _MODES.items()}
-_RUNNING_STATES = {
-    0: DispatchRunningState.STOPPED,
-    1: DispatchRunningState.STANDBY,
-    2: DispatchRunningState.REALTIME,
-    3: DispatchRunningState.SCHEDULED,
-}
-
-_PV_SHUTDOWN = 0
-_DIGITAL_OUTPUT = 2
-_ALLOW_GRID_CHARGE = 4
-_OFF_GRID_STANDBY = 6
-_BATTERY_RESERVE = 8
-_DISABLE_DISCHARGE = 10
-_DEMAND_CONTROL = 12
-_PV_LIMIT_ENABLED = 14
-_PAIR_MASK = 0b11
-
-
-def decode_capabilities(values: Sequence[int]) -> DispatchCapabilities:
-    if len(values) != INPUT_COUNT:
-        raise ValueError(f"Expected {INPUT_COUNT} Remote Dispatch input registers")
-    supported = (values[0] & 0xFFFF) == _CAPABLE
-    return DispatchCapabilities(supported=supported, version=values[1] & 0xFFFF if supported else None)
-
-
-def holding_from_registers(registers: Mapping[int, int | None]) -> list[int] | None:
-    holding_registers = []
-    for address in range(HOLDING_START, HOLDING_START + HOLDING_COUNT):
-        word = registers.get(address)
-        if word is None:
-            return None
-        holding_registers.append(word & 0xFFFF)
-    return holding_registers
-
-
-def _decode_holding(
-    words: Sequence[int], capabilities: DispatchCapabilities, status: DispatchStatus | None
-) -> RemoteDispatch:
-    if len(words) != HOLDING_COUNT:
-        raise ValueError(f"Expected {HOLDING_COUNT} Remote Dispatch holding registers")
-    master, failsafe, switches, import_limit, export_limit = _block(words, HOLDING_START, _SETTINGS_COUNT)
-
-    periods = []
-    for number in range(1, _PERIOD_COUNT + 1):
-        block = _block(words, _period_address(number), _PERIOD_STRIDE)
-        periods.append(
-            DispatchPeriod(
-                _decode_switch(block[_PERIOD_ENABLED]),
-                _decode_time(block[_PERIOD_START_TIME]),
-                _decode_time(block[_PERIOD_END_TIME]),
-                _decode_command(block[_PERIOD_COMMAND:], capabilities),
-            )
-        )
-
-    return RemoteDispatch(
-        capabilities=capabilities,
-        status=status,
-        settings=DispatchSettings(
-            enabled=_decode_switch(master),
-            failsafe_minutes=failsafe,
-            import_limit=DispatchPowerLimit(bool(switches & _IMPORT_ENABLED), _decode_limit(import_limit)),
-            export_limit=DispatchPowerLimit(bool(switches & _EXPORT_ENABLED), _decode_limit(export_limit)),
-        ),
-        realtime=_decode_command(_block(words, _REALTIME_START, _command_count(capabilities)), capabilities),
-        periods=tuple(periods),
-    )
-
-
-def _period_address(number: int) -> int:
-    return _PERIOD_START + (number - 1) * _PERIOD_STRIDE
-
-
-def _block(words: Sequence[int], address: int, count: int) -> list[int]:
-    offset = address - HOLDING_START
-    # SolisCloud can return signed 16-bit register words, even for U16 fields.
-    return [word & 0xFFFF for word in words[offset : offset + count]]
-
-
-def _decode_switch(word: int) -> bool | None:
-    return bool(word) if word in (0, 1) else None
-
-
-def _decode_time(word: int) -> _time | None:
-    hour, minute = word >> 8, word & 0xFF
-    return _time(hour, minute) if hour < 24 and minute < 60 else None
-
-
-def _decode_limit(word: int) -> int | None:
-    return None if word == _DEFAULT_LIMIT else word * _LIMIT_STEP_W
-
-
-def _command_count(capabilities: DispatchCapabilities) -> int:
-    if capabilities.supports_pv_limit:
-        return _PV_LIMIT + 1
-    if capabilities.supports_battery_reserve:
-        return _RESERVE_SOC + 1
-    return _SOC_MAX + 1
-
-
-def _decode_command(words: Sequence[int], capabilities: DispatchCapabilities) -> DispatchCommand:
-    functions = words[_FUNCTIONS]
-
-    def directive(shift: int, *, true_code: int = 2) -> bool | None:
-        code = (functions >> shift) & _PAIR_MASK
-        return code == true_code if code in (1, 2) else None
-
-    return DispatchCommand(
-        mode=_MODES.get(words[_MODE]),
-        power_w=_modbus.unpack_s32(words[_POWER_HIGH], words[_POWER_LOW]) * _POWER_STEP_W,
-        functions=DispatchFunctions(
-            pv_shutdown=directive(_PV_SHUTDOWN),
-            digital_output_closed=directive(_DIGITAL_OUTPUT),
-            allow_grid_charge=directive(_ALLOW_GRID_CHARGE, true_code=1),
-            off_grid_battery_standby=directive(_OFF_GRID_STANDBY),
-            battery_reserve_enabled=directive(_BATTERY_RESERVE) if capabilities.supports_battery_reserve else None,
-            disable_discharge=directive(_DISABLE_DISCHARGE) if capabilities.supports_discharge_prohibition else None,
-            demand_control_enabled=directive(_DEMAND_CONTROL) if capabilities.supports_demand_control else None,
-            pv_limit_enabled=directive(_PV_LIMIT_ENABLED) if capabilities.supports_pv_limit else None,
-        ),
-        soc_min_pct=words[_SOC_MIN],
-        soc_max_pct=words[_SOC_MAX],
-        reserve_soc_pct=words[_RESERVE_SOC] if capabilities.supports_battery_reserve else None,
-        pv_limit_pct=words[_PV_LIMIT] / _PV_LIMIT_STEPS_PER_PERCENT if capabilities.supports_pv_limit else None,
-    )
-
-
-def _encode_functions(
-    word: int, before: DispatchFunctions, after: DispatchFunctions, capabilities: DispatchCapabilities
-) -> int:
-    def change(shift: int, old: bool | None, new: bool | None, *, true_code: int = 2, supported: bool = True) -> None:
-        nonlocal word
-        if old == new:
-            return
-        if not supported:
-            raise ValueError("Dispatch function is not supported by this inverter version")
-        if not isinstance(new, bool):
-            # Codes 0 and 3 are ignored by the inverter, not a way to clear a switch.
-            raise ValueError("Set the dispatch function explicitly to on or off")
-        code = true_code if new else 3 - true_code
-        word = (word & ~(_PAIR_MASK << shift)) | (code << shift)
-
-    change(_PV_SHUTDOWN, before.pv_shutdown, after.pv_shutdown)
-    change(_DIGITAL_OUTPUT, before.digital_output_closed, after.digital_output_closed)
-    change(_ALLOW_GRID_CHARGE, before.allow_grid_charge, after.allow_grid_charge, true_code=1)
-    change(_OFF_GRID_STANDBY, before.off_grid_battery_standby, after.off_grid_battery_standby)
-    change(
-        _BATTERY_RESERVE,
-        before.battery_reserve_enabled,
-        after.battery_reserve_enabled,
-        supported=capabilities.supports_battery_reserve,
-    )
-    change(
-        _DISABLE_DISCHARGE,
-        before.disable_discharge,
-        after.disable_discharge,
-        supported=capabilities.supports_discharge_prohibition,
-    )
-    change(
-        _DEMAND_CONTROL,
-        before.demand_control_enabled,
-        after.demand_control_enabled,
-        supported=capabilities.supports_demand_control,
-    )
-    change(_PV_LIMIT_ENABLED, before.pv_limit_enabled, after.pv_limit_enabled, supported=capabilities.supports_pv_limit)
-    return word
-
-
-def _validate_soc_bounds(command: DispatchCommand) -> None:
-    low, high = command.soc_min_pct, command.soc_max_pct
-    if type(low) is not int or type(high) is not int or not 0 <= low < high <= 100:
-        raise ValueError("Dispatch SOC bounds must be whole percentages with 0 <= min < max <= 100")
-
-
-def _encode_command(
-    words: list[int], before: DispatchCommand, after: DispatchCommand, capabilities: DispatchCapabilities
-) -> list[int]:
-    if before.mode != after.mode:
-        if not isinstance(after.mode, DispatchMode) or after.mode not in capabilities.supported_modes:
-            raise ValueError("Unsupported Remote Dispatch mode")
-        words[_MODE] = _MODE_CODES[after.mode]
-    if before.power_w != after.power_w:
-        words[_POWER_HIGH], words[_POWER_LOW] = _modbus.pack_s32(
-            _encode_watts(after.power_w, _POWER_STEP_W, -(1 << 31), (1 << 31) - 1)
-        )
-    words[_FUNCTIONS] = _encode_functions(words[_FUNCTIONS], before.functions, after.functions, capabilities)
-    bounds_changed = (before.soc_min_pct, before.soc_max_pct) != (after.soc_min_pct, after.soc_max_pct)
-    if bounds_changed:
-        _validate_soc_bounds(after)
-        words[_SOC_MIN], words[_SOC_MAX] = after.soc_min_pct, after.soc_max_pct
-
-    reserve_changed = before.reserve_soc_pct != after.reserve_soc_pct
-    if reserve_changed or (
-        after.functions.battery_reserve_enabled and (bounds_changed or not before.functions.battery_reserve_enabled)
-    ):
-        if not capabilities.supports_battery_reserve:
-            raise ValueError("Battery reserve requires Remote Dispatch V2 or V3")
-        reserve = after.reserve_soc_pct
-        # The lower hardware limit (over-discharge SOC) is outside the dispatch registers.
-        if type(reserve) is not int or not 0 <= reserve <= after.soc_max_pct:
-            raise ValueError("Battery reserve SOC must be a whole percentage up to the SOC ceiling")
-        if reserve_changed:
-            words[_RESERVE_SOC] = reserve
-
-    if before.pv_limit_pct != after.pv_limit_pct or (
-        after.functions.pv_limit_enabled and not before.functions.pv_limit_enabled
-    ):
-        if not capabilities.supports_pv_limit:
-            raise ValueError("PV limiting requires Remote Dispatch V3")
-        percent = after.pv_limit_pct
-        if percent is None or not 0 <= percent <= 100 or percent != round(percent, 2):
-            raise ValueError("PV limit must be 0 to 100% in 0.01% steps")
-        words[_PV_LIMIT] = round(percent * _PV_LIMIT_STEPS_PER_PERCENT)
-    return words
-
-
-def _encode_watts(watts: int, step: int, minimum: int, maximum: int) -> int:
-    if type(watts) is not int or watts % step or not minimum <= watts // step <= maximum:
-        raise ValueError(f"Power must be {minimum * step} to {maximum * step} W in {step} W steps")
-    return watts // step
-
-
-def _validate_failsafe_minutes(minutes: int) -> None:
-    if type(minutes) is not int or not 1 <= minutes <= 1440:
-        raise ValueError("Dispatch failsafe must be 1 to 1440 whole minutes")
-
-
-def _validate_switch(value: bool, name: str) -> None:
-    if not isinstance(value, bool):
-        raise ValueError(f"{name} must be on or off")
-
-
-def _validate_limit_watts(watts: int | None) -> None:
-    if watts is not None:
-        _encode_watts(watts, _LIMIT_STEP_W, 0, _DEFAULT_LIMIT - 1)
-
-
-def _validate_mode(mode: DispatchMode, capabilities: DispatchCapabilities) -> None:
-    if not isinstance(mode, DispatchMode) or mode not in capabilities.supported_modes:
-        raise ValueError("Unsupported Remote Dispatch mode")
-
-
-def _validate_dispatch_power(watts: int) -> None:
-    _encode_watts(watts, _POWER_STEP_W, -(1 << 31), (1 << 31) - 1)
-
-
-def _validate_reserve_soc(command: DispatchCommand, pct: int, capabilities: DispatchCapabilities) -> None:
-    if not capabilities.supports_battery_reserve:
-        raise ValueError("Battery reserve requires Remote Dispatch V2 or V3")
-    if type(pct) is not int or not 0 <= pct <= command.soc_max_pct:
-        raise ValueError("Battery reserve SOC must be a whole percentage up to the SOC ceiling")
-
-
-def _validate_pv_limit(pct: float, capabilities: DispatchCapabilities) -> None:
-    if not capabilities.supports_pv_limit:
-        raise ValueError("PV limiting requires Remote Dispatch V3")
-    if type(pct) not in (int, float) or not 0 <= pct <= 100 or pct != round(pct, 2):
-        raise ValueError("PV limit must be 0 to 100% in 0.01% steps")
-
-
-_RESERVE_FUNCTIONS = frozenset(
-    {
-        DispatchFunction.BATTERY_RESERVE_ENABLED,
-        DispatchFunction.DISABLE_DISCHARGE,
-        DispatchFunction.DEMAND_CONTROL_ENABLED,
-    }
-)
-
-
-def _validate_function(
-    command: DispatchCommand,
-    function: DispatchFunction,
-    enabled: bool,
-    capabilities: DispatchCapabilities,
-) -> None:
-    if not isinstance(function, DispatchFunction):
-        raise ValueError("Unknown dispatch function")
-    _validate_switch(enabled, "Dispatch function")
-    if function in _RESERVE_FUNCTIONS and not capabilities.supports_battery_reserve:
-        raise ValueError("Dispatch function is not supported by this inverter version")
-    if function == DispatchFunction.PV_LIMIT_ENABLED and not capabilities.supports_pv_limit:
-        raise ValueError("Dispatch function is not supported by this inverter version")
-    if enabled and function == DispatchFunction.BATTERY_RESERVE_ENABLED and command.reserve_soc_pct is None:
-        raise ValueError("Set battery reserve SOC before enabling it")
-    if enabled and function == DispatchFunction.PV_LIMIT_ENABLED and command.pv_limit_pct is None:
-        raise ValueError("Set PV limit before enabling it")
-
-
-def _encode_settings(words: list[int], before: DispatchSettings, after: DispatchSettings) -> list[int]:
-    if before.enabled != after.enabled:
-        raise ValueError("Use the start or stop operation to change the master switch")
-    if before.failsafe_minutes != after.failsafe_minutes:
-        _validate_failsafe_minutes(after.failsafe_minutes)
-        words[_FAILSAFE] = after.failsafe_minutes
-
-    def change_limit(old: DispatchPowerLimit, new: DispatchPowerLimit, flag: int, register: int) -> None:
-        if old.enabled != new.enabled:
-            if not isinstance(new.enabled, bool):
-                raise ValueError("Power limit switch must be on or off")
-            words[_LIMIT_SWITCHES] = words[_LIMIT_SWITCHES] | flag if new.enabled else words[_LIMIT_SWITCHES] & ~flag
-        if old.watts != new.watts:
-            words[register] = (
-                _DEFAULT_LIMIT if new.watts is None else _encode_watts(new.watts, _LIMIT_STEP_W, 0, _DEFAULT_LIMIT - 1)
-            )
-
-    change_limit(before.import_limit, after.import_limit, _IMPORT_ENABLED, _IMPORT_LIMIT)
-    change_limit(before.export_limit, after.export_limit, _EXPORT_ENABLED, _EXPORT_LIMIT)
-    return words
-
-
-def _encode_time(value: _time | None) -> int:
-    if not isinstance(value, _time) or value.tzinfo is not None or value.second or value.microsecond:
-        raise ValueError("Dispatch time must be an inverter-local time in whole minutes")
-    return (value.hour << 8) | value.minute
-
-
-def _validate_active_command(command: DispatchCommand, capabilities: DispatchCapabilities) -> None:
-    if command.mode not in capabilities.supported_modes:
-        raise ValueError("Set a supported mode before activating the dispatch command")
-    _validate_soc_bounds(command)
-
-
-def _encode_period(
-    words: list[int], before: DispatchPeriod, after: DispatchPeriod, capabilities: DispatchCapabilities
-) -> list[int]:
-    if before.enabled != after.enabled:
-        if not isinstance(after.enabled, bool):
-            raise ValueError("Dispatch period switch must be on or off")
-        if after.enabled:
-            _encode_time(after.start)
-            _encode_time(after.end)
-            _validate_active_command(after.command, capabilities)
-        words[_PERIOD_ENABLED] = int(after.enabled)
-    if before.start != after.start:
-        words[_PERIOD_START_TIME] = _encode_time(after.start)
-    if before.end != after.end:
-        words[_PERIOD_END_TIME] = _encode_time(after.end)
-    words[_PERIOD_COMMAND:] = _encode_command(words[_PERIOD_COMMAND:], before.command, after.command, capabilities)
-    return words
-
-
-def encode_changes(before: RemoteDispatch, after: RemoteDispatch, holding: Sequence[int]) -> list[RegisterWrite]:
-    """Prepare and validate all changed blocks before sending any of them."""
-    if not before.capabilities.known_version or before.settings is None or before.realtime is None:
-        raise ValueError("Unsupported Remote Dispatch version")
-    if (
-        after.capabilities != before.capabilities
-        or after.status != before.status
-        or after.settings is None
-        or after.realtime is None
-        or len(after.periods) != _PERIOD_COUNT
-    ):
-        raise ValueError("Only Remote Dispatch settings, real-time command and periods can be edited")
-
-    writes: list[RegisterWrite] = []
-    capabilities = before.capabilities
-    command_count = _command_count(capabilities)
-    if before.settings != after.settings:
-        block = _block(holding, HOLDING_START, _SETTINGS_COUNT)
-        writes.append(RegisterWrite(HOLDING_START, tuple(_encode_settings(block, before.settings, after.settings))))
-    if before.realtime != after.realtime:
-        writes.append(_encode_realtime(before, after.realtime, holding))
-    for number, (old, new) in enumerate(zip(before.periods, after.periods, strict=True), start=1):
-        if old != new:
-            address = _period_address(number)
-            block = _block(holding, address, _PERIOD_COMMAND + command_count)
-            writes.append(RegisterWrite(address, tuple(_encode_period(block, old, new, capabilities))))
-    return writes
-
-
-def apply_writes(registers: Mapping[int, int | None], writes: Sequence[RegisterWrite]) -> dict[int, int | None]:
-    updated = dict(registers)
-    for write in writes:
-        for offset, word in enumerate(write.words):
-            updated[write.address + offset] = word
-    return updated
-
-
-def encode_start(before: RemoteDispatch, holding: Sequence[int]) -> RegisterWrite:
-    settings = before.settings
-    if settings is None or not 1 <= settings.failsafe_minutes <= 1440:
-        raise ValueError("Set a valid dispatch failsafe before enabling Remote Dispatch")
-    block = _block(holding, HOLDING_START, _SETTINGS_COUNT)
-    block[_MASTER] = 1
-    return RegisterWrite(HOLDING_START, tuple(block))
-
-
-def _encode_realtime(
-    before: RemoteDispatch, command: DispatchCommand, holding: Sequence[int], *, activate: bool = False
-) -> RegisterWrite:
-    if before.realtime is None:
-        raise ValueError("No real-time dispatch command available")
-    capabilities = before.capabilities
-    if activate:
-        _validate_active_command(command, capabilities)
-    block = _block(holding, _REALTIME_START, _command_count(capabilities))
-    return RegisterWrite(_REALTIME_START, tuple(_encode_command(block, before.realtime, command, capabilities)))
-
-
-def encode_stop(holding: Sequence[int]) -> RegisterWrite:
-    block = _block(holding, HOLDING_START, _SETTINGS_COUNT)
-    block[_MASTER] = 0
-    return RegisterWrite(HOLDING_START, tuple(block))
+        before = self.period(number)
+        offset = self._PERIOD_OFFSETS[number - 1]
+        count = DispatchPeriod._HEADER_WORD_COUNT + DispatchCommand._WORD_COUNTS[self.version]
+        words = list(self._holding[offset : offset + count])
+        return self._with_holding_block(offset, period._encode_edit(before, words, self.version))
+
+    def _with_holding_block(self, offset: int, words: Sequence[int]) -> RemoteDispatch:
+        holding = (*self._holding[:offset], *words, *self._holding[offset + len(words) :])
+        if holding == self._holding:
+            return self
+        updated = RemoteDispatch(self.version, holding)
+        object.__setattr__(updated, "_original_holding", self._original_holding)
+        return updated
