@@ -787,7 +787,6 @@ class RemoteDispatchFailsafe(RemoteDispatchEntity, NumberEntity):
         inverter_remote_dispatch_failsafe: InverterRemoteDispatchFailsafe,
     ) -> None:
         super().__init__(coordinator, entity_description)
-        self.inverter_remote_dispatch_failsafe = inverter_remote_dispatch_failsafe
 
         self._attr_native_min_value = inverter_remote_dispatch_failsafe.min_value
         self._attr_native_max_value = inverter_remote_dispatch_failsafe.max_value
@@ -799,12 +798,10 @@ class RemoteDispatchFailsafe(RemoteDispatchEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         minutes = int(round(value))
         _LOGGER.info("Set '%s' to %s minutes", self.name, minutes)
-        dispatch = self._require_dispatch()
-        await self.coordinator.async_update_dispatch(dispatch.with_failsafe_minutes(minutes))
+        await self.coordinator.async_update_dispatch(self.dispatch.with_failsafe_minutes(minutes))
 
     def _update_attrs(self) -> None:
-        dispatch = self.dispatch
-        self._attr_native_value = dispatch.settings.failsafe_minutes if dispatch is not None else None
+        self._attr_native_value = self.dispatch.settings.failsafe_minutes
 
 
 class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
@@ -816,7 +813,6 @@ class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
         limit_type: Literal["import", "export"],
     ) -> None:
         super().__init__(coordinator, entity_description)
-        self.inverter_remote_dispatch_power_limit = inverter_remote_dispatch_power_limit
         self.limit_type = limit_type
 
         self._attr_native_min_value = inverter_remote_dispatch_power_limit.min_value
@@ -829,19 +825,13 @@ class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         watts = int(round(value))
         _LOGGER.info("Set '%s' to %s W", self.name, watts)
-        dispatch = self._require_dispatch()
         if self.limit_type == "import":
-            updated = dispatch.with_import_limit_watts(watts)
+            updated = self.dispatch.with_import_limit_watts(watts)
         else:
-            updated = dispatch.with_export_limit_watts(watts)
+            updated = self.dispatch.with_export_limit_watts(watts)
         await self.coordinator.async_update_dispatch(updated)
 
     def _update_attrs(self) -> None:
-        dispatch = self.dispatch
-        settings = dispatch.settings if dispatch is not None else None
-        if settings is None:
-            self._attr_native_value = None
-        elif self.limit_type == "import":
-            self._attr_native_value = settings.import_limit.watts
-        else:
-            self._attr_native_value = settings.export_limit.watts
+        settings = self.dispatch.settings
+        limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
+        self._attr_native_value = limit.watts
