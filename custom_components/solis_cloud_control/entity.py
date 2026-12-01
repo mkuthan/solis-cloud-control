@@ -6,7 +6,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from custom_components.solis_cloud_control.const import CONF_INVERTER_SN
 from custom_components.solis_cloud_control.coordinator import SolisCloudControlCoordinator
-from custom_components.solis_cloud_control.services.register_service import RegisterServiceError
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity import EntityDescription
@@ -91,19 +90,14 @@ class RemoteDispatchEntity(CoordinatorEntity[SolisCloudControlCoordinator]):
         )
 
     @property
-    def dispatch(self) -> RemoteDispatch | None:
+    def dispatch(self) -> RemoteDispatch:
         data = self.coordinator.data
-        return data.remote_dispatch if data is not None else None
-
-    def _require_dispatch(self) -> RemoteDispatch:
-        dispatch = self.dispatch
-        if dispatch is None:
-            raise RegisterServiceError("Remote Dispatch state is not available")
-        return dispatch
+        assert data is not None and data.remote_dispatch is not None
+        return data.remote_dispatch
 
     @property
     def available(self) -> bool:
-        return self.coordinator.last_update_success and self.dispatch is not None
+        return self.coordinator.last_update_success and self._has_data()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -114,8 +108,13 @@ class RemoteDispatchEntity(CoordinatorEntity[SolisCloudControlCoordinator]):
         self._refresh_attrs()
         super()._handle_coordinator_update()
 
+    def _has_data(self) -> bool:
+        data = self.coordinator.data
+        return data is not None and data.remote_dispatch is not None
+
     def _refresh_attrs(self) -> None:
-        if self.dispatch is not None:
+        # HA does not read state of unavailable entities, parsing missing data would only log noise
+        if self._has_data():
             self._update_attrs()
 
     def _update_attrs(self) -> None:

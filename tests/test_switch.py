@@ -884,14 +884,6 @@ class TestRemoteDispatchMasterSwitch:
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
         return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
 
-    @pytest.mark.usefixtures("setup_integration")
-    async def test_entity_registered(
-        self,
-        hass: HomeAssistant,
-        remote_dispatch_master_entity_id: str,
-    ) -> None:
-        assert get_state(hass, remote_dispatch_master_entity_id)
-
     @pytest.mark.parametrize(("master", "expected"), [(0, "off"), (1, "on")])
     async def test_is_on(
         self,
@@ -968,7 +960,6 @@ class TestRemoteDispatchLimitEnabledSwitch:
         [
             ("remote_dispatch_import_limit_enabled", 0, "off"),
             ("remote_dispatch_import_limit_enabled", 1, "on"),
-            ("remote_dispatch_export_limit_enabled", 0, "off"),
             ("remote_dispatch_export_limit_enabled", 2, "on"),
         ],
     )

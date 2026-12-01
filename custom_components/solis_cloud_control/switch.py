@@ -19,8 +19,6 @@ if TYPE_CHECKING:
         InverterGridPeakShaving,
         InverterMpptScanning,
         InverterOnOff,
-        InverterRemoteDispatchMaster,
-        InverterRemoteDispatchPowerLimit,
         InverterStorageMode,
     )
 
@@ -166,7 +164,6 @@ async def async_setup_entry(
                     name="Remote Dispatch",
                     icon="mdi:timer-play-outline",
                 ),
-                inverter_remote_dispatch_master=inverter.remote_dispatch_master,
             )
         )
 
@@ -179,7 +176,6 @@ async def async_setup_entry(
                     name="Remote Dispatch Import Limit Enabled",
                     icon="mdi:transmission-tower-import",
                 ),
-                inverter_remote_dispatch_power_limit=inverter.remote_dispatch_import_limit,
                 limit_type="import",
             )
         )
@@ -193,7 +189,6 @@ async def async_setup_entry(
                     name="Remote Dispatch Export Limit Enabled",
                     icon="mdi:transmission-tower-export",
                 ),
-                inverter_remote_dispatch_power_limit=inverter.remote_dispatch_export_limit,
                 limit_type="export",
             )
         )
@@ -539,22 +534,19 @@ class RemoteDispatchMasterSwitch(RemoteDispatchEntity, SwitchEntity):
         self,
         coordinator: SolisCloudControlCoordinator,
         entity_description: SwitchEntityDescription,
-        inverter_remote_dispatch_master: InverterRemoteDispatchMaster,
     ) -> None:
         super().__init__(coordinator, entity_description)
-        self.inverter_remote_dispatch_master = inverter_remote_dispatch_master
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
         _LOGGER.info("Turn on '%s'", self.name)
-        await self.coordinator.async_update_dispatch(self._require_dispatch().start())
+        await self.coordinator.async_update_dispatch(self.dispatch.start())
 
     async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
         _LOGGER.info("Turn off '%s'", self.name)
-        await self.coordinator.async_update_dispatch(self._require_dispatch().stop())
+        await self.coordinator.async_update_dispatch(self.dispatch.stop())
 
     def _update_attrs(self) -> None:
-        dispatch = self.dispatch
-        self._attr_is_on = dispatch.settings.enabled if dispatch is not None else None
+        self._attr_is_on = self.dispatch.settings.enabled
 
 
 class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
@@ -562,11 +554,9 @@ class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
         self,
         coordinator: SolisCloudControlCoordinator,
         entity_description: SwitchEntityDescription,
-        inverter_remote_dispatch_power_limit: InverterRemoteDispatchPowerLimit,
         limit_type: Literal["import", "export"],
     ) -> None:
         super().__init__(coordinator, entity_description)
-        self.inverter_remote_dispatch_power_limit = inverter_remote_dispatch_power_limit
         self.limit_type = limit_type
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
@@ -577,19 +567,13 @@ class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
 
     async def _set_enabled(self, enabled: bool) -> None:
         _LOGGER.info("Set '%s' to %s", self.name, enabled)
-        dispatch = self._require_dispatch()
         if self.limit_type == "import":
-            updated = dispatch.with_import_limit_enabled(enabled)
+            updated = self.dispatch.with_import_limit_enabled(enabled)
         else:
-            updated = dispatch.with_export_limit_enabled(enabled)
+            updated = self.dispatch.with_export_limit_enabled(enabled)
         await self.coordinator.async_update_dispatch(updated)
 
     def _update_attrs(self) -> None:
-        dispatch = self.dispatch
-        settings = dispatch.settings if dispatch is not None else None
-        if settings is None:
-            self._attr_is_on = None
-        elif self.limit_type == "import":
-            self._attr_is_on = settings.import_limit.enabled
-        else:
-            self._attr_is_on = settings.export_limit.enabled
+        settings = self.dispatch.settings
+        limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
+        self._attr_is_on = limit.enabled
