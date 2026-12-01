@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -25,6 +26,18 @@ if TYPE_CHECKING:
     from .coordinator import SolisCloudControlCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Keys mirror the DispatchFunctions fields so a typo fails type checking instead of at runtime.
+type RemoteDispatchFunction = Literal[
+    "pv_shutdown",
+    "digital_output_closed",
+    "allow_grid_charge",
+    "off_grid_battery_standby",
+    "battery_reserve_enabled",
+    "disable_discharge",
+    "demand_control_enabled",
+    "pv_limit_enabled",
+]
 
 
 async def async_setup_entry(
@@ -192,6 +205,96 @@ async def async_setup_entry(
                 limit_type="export",
             )
         )
+
+    if inverter.remote_dispatch_realtime is not None:
+        remote_dispatch_version = inverter.info.remote_dispatch_version
+
+        entities.extend(
+            [
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_pv_shutdown",
+                        name="Remote Dispatch PV Shutdown",
+                        icon="mdi:solar-power",
+                    ),
+                    function="pv_shutdown",
+                ),
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_digital_output_closed",
+                        name="Remote Dispatch Digital Output Closed",
+                        icon="mdi:electric-switch-closed",
+                    ),
+                    function="digital_output_closed",
+                ),
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_allow_grid_charge",
+                        name="Remote Dispatch Allow Grid Charge",
+                        icon="mdi:battery-charging-outline",
+                    ),
+                    function="allow_grid_charge",
+                ),
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_off_grid_battery_standby",
+                        name="Remote Dispatch Off-Grid Battery Standby",
+                        icon="mdi:battery-sync-outline",
+                    ),
+                    function="off_grid_battery_standby",
+                ),
+            ]
+        )
+
+        if remote_dispatch_version >= 2:
+            entities.extend(
+                [
+                    RemoteDispatchFunctionSwitch(
+                        coordinator=coordinator,
+                        entity_description=SwitchEntityDescription(
+                            key="remote_dispatch_battery_reserve_enabled",
+                            name="Remote Dispatch Battery Reserve",
+                            icon="mdi:battery-heart-outline",
+                        ),
+                        function="battery_reserve_enabled",
+                    ),
+                    RemoteDispatchFunctionSwitch(
+                        coordinator=coordinator,
+                        entity_description=SwitchEntityDescription(
+                            key="remote_dispatch_disable_discharge",
+                            name="Remote Dispatch Disable Discharge",
+                            icon="mdi:battery-minus-outline",
+                        ),
+                        function="disable_discharge",
+                    ),
+                    RemoteDispatchFunctionSwitch(
+                        coordinator=coordinator,
+                        entity_description=SwitchEntityDescription(
+                            key="remote_dispatch_demand_control_enabled",
+                            name="Remote Dispatch Demand Control",
+                            icon="mdi:chart-bell-curve",
+                        ),
+                        function="demand_control_enabled",
+                    ),
+                ]
+            )
+
+        if remote_dispatch_version >= 3:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_pv_limit_enabled",
+                        name="Remote Dispatch PV Limit Enabled",
+                        icon="mdi:solar-power-variant",
+                    ),
+                    function="pv_limit_enabled",
+                )
+            )
 
     async_add_entities(entities)
 
@@ -577,3 +680,30 @@ class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
         settings = self.dispatch.settings
         limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
         self._attr_is_on = limit.enabled
+
+
+class RemoteDispatchFunctionSwitch(RemoteDispatchEntity, SwitchEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: SwitchEntityDescription,
+        function: RemoteDispatchFunction,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.function = function
+
+    async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(True)
+
+    async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(False)
+
+    async def _set_enabled(self, enabled: bool) -> None:
+        _LOGGER.info("Set '%s' to %s", self.name, enabled)
+        functions = replace(self.dispatch.realtime.functions, **{self.function: enabled})
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, functions=functions))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_is_on = getattr(self.dispatch.realtime.functions, self.function)
