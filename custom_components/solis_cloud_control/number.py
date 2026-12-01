@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
         InverterPeakShavingBaselineSOC,
         InverterPeakShavingMaxUsableGridPower,
         InverterPowerLimit,
+        InverterRemoteDispatchCommand,
         InverterRemoteDispatchFailsafe,
         InverterRemoteDispatchPowerLimit,
     )
@@ -364,6 +366,71 @@ async def async_setup_entry(
                 limit_type="export",
             )
         )
+
+    remote_dispatch_realtime = inverter.remote_dispatch_realtime
+
+    if remote_dispatch_realtime is not None:
+        remote_dispatch_version = inverter.info.remote_dispatch_version
+
+        entities.extend(
+            [
+                RemoteDispatchPower(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_power",
+                        name="Remote Dispatch Power",
+                        icon="mdi:flash",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                ),
+                RemoteDispatchSocLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_soc_min",
+                        name="Remote Dispatch SOC Min",
+                        icon="mdi:battery-arrow-down",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    limit_type="min",
+                ),
+                RemoteDispatchSocLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_soc_max",
+                        name="Remote Dispatch SOC Max",
+                        icon="mdi:battery-arrow-up",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    limit_type="max",
+                ),
+            ]
+        )
+
+        if remote_dispatch_version >= 2:
+            entities.append(
+                RemoteDispatchReserveSoc(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_reserve_soc",
+                        name="Remote Dispatch Battery Reserve SOC",
+                        icon="mdi:battery-heart-outline",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                )
+            )
+
+        if remote_dispatch_version >= 3:
+            entities.append(
+                RemoteDispatchPvLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_pv_limit",
+                        name="Remote Dispatch PV Limit",
+                        icon="mdi:solar-power-variant",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                )
+            )
 
     async_add_entities(entities)
 
@@ -835,3 +902,117 @@ class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
         settings = self.dispatch.settings
         limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
         self._attr_native_value = limit.watts
+
+
+class RemoteDispatchPower(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = -inverter_remote_dispatch_command.max_power
+        self._attr_native_max_value = inverter_remote_dispatch_command.max_power
+        self._attr_native_step = inverter_remote_dispatch_command.power_step
+        self._attr_device_class = NumberDeviceClass.POWER
+        self._attr_native_unit_of_measurement = UnitOfPower.WATT
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        watts = int(round(value))
+        _LOGGER.info("Set '%s' to %s W", self.name, watts)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, power_w=watts))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_native_value = self.dispatch.realtime.power_w
+
+
+class RemoteDispatchSocLimit(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+        limit_type: Literal["min", "max"],
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.limit_type = limit_type
+
+        self._attr_native_min_value = inverter_remote_dispatch_command.soc_min_value
+        self._attr_native_max_value = inverter_remote_dispatch_command.soc_max_value
+        self._attr_native_step = inverter_remote_dispatch_command.soc_step
+        self._attr_device_class = NumberDeviceClass.BATTERY
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = int(round(value))
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        if self.limit_type == "min":
+            command = replace(self.dispatch.realtime, soc_min_pct=percent)
+        else:
+            command = replace(self.dispatch.realtime, soc_max_pct=percent)
+        await self.coordinator.async_update_dispatch(self.dispatch.with_realtime(command))
+
+    def _update_attrs(self) -> None:
+        realtime = self.dispatch.realtime
+        self._attr_native_value = realtime.soc_min_pct if self.limit_type == "min" else realtime.soc_max_pct
+
+
+class RemoteDispatchReserveSoc(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = inverter_remote_dispatch_command.soc_min_value
+        self._attr_native_step = inverter_remote_dispatch_command.soc_step
+        self._attr_device_class = NumberDeviceClass.BATTERY
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = int(round(value))
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, reserve_soc_pct=percent))
+        )
+
+    def _update_attrs(self) -> None:
+        realtime = self.dispatch.realtime
+        # The domain rejects a reserve above the SOC ceiling, so advertise the same bound here.
+        self._attr_native_max_value = realtime.soc_max_pct
+        self._attr_native_value = realtime.reserve_soc_pct
+
+
+class RemoteDispatchPvLimit(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = inverter_remote_dispatch_command.pv_limit_min_value
+        self._attr_native_max_value = inverter_remote_dispatch_command.pv_limit_max_value
+        self._attr_native_step = inverter_remote_dispatch_command.pv_limit_step
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = round(value, 2)
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, pv_limit_pct=percent))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_native_value = self.dispatch.realtime.pv_limit_pct
