@@ -165,10 +165,18 @@ def get_entity_id(hass: HomeAssistant, setup_integration: MockConfigEntry) -> Ge
 
 
 @pytest.fixture
-def set_data(hass: HomeAssistant, setup_integration: MockConfigEntry) -> SetData:
-    # Merges into the coordinator data and waits for entities to process the update
+def set_data(hass: HomeAssistant, setup_integration: MockConfigEntry, api_client: FakeSolisApiClient) -> SetData:
+    """Set CID values as the API would report them and notify entities immediately."""
+
     async def _set_data(values: dict[int, str | None]) -> None:
         coordinator = setup_integration.runtime_data.coordinator
+
+        for cid, value in values.items():
+            if value is None:
+                api_client.cids.pop(cid, None)
+            else:
+                api_client.cids[cid] = value
+
         coordinator.async_set_updated_data(
             SolisCloudControlData(
                 cids={**coordinator.data.cids, **values}, remote_dispatch=coordinator.data.remote_dispatch

@@ -1,6 +1,6 @@
 """Remote Dispatch values and the Solis holding-register layout."""
 
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import time
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar
@@ -421,14 +421,6 @@ class RemoteDispatch:
     def from_holding_registers(cls, version: DispatchVersion, words: Sequence[int]) -> RemoteDispatch:
         return cls(version, words)
 
-    def to_diagnostic(self) -> dict[str, object]:
-        return {
-            "version": self.version.number,
-            "settings": asdict(self.settings),
-            "realtime": asdict(self.realtime),
-            "periods": tuple(asdict(period) for period in self.periods),
-        }
-
     def register_writes(self) -> tuple[modbus.RegisterWrite, ...]:
         """Return changed blocks relative to the last read or acknowledged write."""
         if self._holding == self._original_holding:
@@ -493,6 +485,12 @@ class RemoteDispatch:
         if type(number) is not int or not 1 <= number <= self._PERIOD_COUNT:
             raise ValueError(f"Dispatch period {number} is not available")
         return self.periods[number - 1]
+
+    def __str__(self) -> str:
+        return ", ".join(f"{HOLDING_START + offset}: '{word}'" for offset, word in enumerate(self._holding))
+
+    def to_dict(self) -> dict[int, int]:
+        return {HOLDING_START + offset: word for offset, word in enumerate(self._holding)}
 
     def with_period(self, number: int, period: DispatchPeriod) -> RemoteDispatch:
         before = self.period(number)
