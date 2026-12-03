@@ -25,17 +25,11 @@ class RegisterService:
         self._inverter = inverter
 
     async def read_remote_dispatch(self) -> RemoteDispatch | None:
-        inverter = self._inverter
-        info = inverter.info
-        version = info.remote_dispatch_version
-        if (
-            inverter.remote_dispatch_master is None
-            or not info.is_remote_dispatch_enabled
-            or version not in RemoteDispatch.SUPPORTED_VERSIONS
-        ):
+        dispatch = self._inverter.remote_dispatch
+        if dispatch is None:
             return None
 
-        serial_number = info.serial_number
+        serial_number = self._inverter.info.serial_number
         try:
             holding_words = await self._api_client.read_registers(
                 serial_number,
@@ -44,7 +38,7 @@ class RegisterService:
                 register_number=HOLDING_COUNT,
                 max_retry_time=self._READ_MAX_RETRY_TIME_SECONDS,
             )
-            return RemoteDispatch.from_holding_registers(version, holding_words)
+            return RemoteDispatch.from_holding_registers(dispatch.version, holding_words)
         except (SolisCloudControlApiError, ValueError) as error:
             raise RegisterServiceError(str(error)) from error
 

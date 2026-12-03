@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchVersion
 from custom_components.solis_cloud_control.inverters.inverter import (
     Inverter,
     InverterAllowExport,
@@ -27,15 +28,19 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterPeakShavingBaselineSOC,
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
+    InverterRemoteDispatch,
     InverterRemoteDispatchCommand,
     InverterRemoteDispatchFailsafe,
-    InverterRemoteDispatchMaster,
     InverterRemoteDispatchPeriods,
     InverterRemoteDispatchPowerLimit,
+    InverterRemoteDispatchPvLimit,
+    InverterRemoteDispatchReserveSOC,
     InverterStorageMode,
     InverterTime,
 )
-from custom_components.solis_cloud_control.inverters.inverter_factory import create_inverter
+from custom_components.solis_cloud_control.inverters.inverter_factory import (
+    create_inverter,
+)
 from tests.helpers import ensure
 
 if TYPE_CHECKING:
@@ -147,9 +152,7 @@ async def test_create_hybrid_inverter(api_client: FakeSolisApiClient) -> None:
         peak_shaving_baseline_soc=InverterPeakShavingBaselineSOC(),
         grid_peak_shaving=InverterGridPeakShaving(),
         grid_peak_shaving_power=InverterGridPeakShavingPower(),
-        remote_dispatch_failsafe=None,
-        remote_dispatch_realtime=None,
-        remote_dispatch_periods=None,
+        remote_dispatch=None,
     )
 
     assert result == expected
@@ -173,36 +176,61 @@ async def test_create_inverter_tou_v2_read_error(api_client: FakeSolisApiClient)
         await create_inverter(api_client, INVERTER_SN)
 
 
-async def test_create_hybrid_inverter_dispatch_mode_enabled(api_client: FakeSolisApiClient) -> None:
+@pytest.mark.parametrize(
+    ("raw_version", "version", "reserve_soc", "pv_limit"),
+    [
+        (1, 1, None, None),
+        (2, 2, InverterRemoteDispatchReserveSOC(), None),
+        (3, 3, InverterRemoteDispatchReserveSOC(), InverterRemoteDispatchPvLimit()),
+        (4, 3, InverterRemoteDispatchReserveSOC(), InverterRemoteDispatchPvLimit()),
+    ],
+)
+async def test_create_hybrid_inverter_dispatch_enabled(
+    api_client: FakeSolisApiClient,
+    raw_version: int,
+    version: int,
+    reserve_soc: InverterRemoteDispatchReserveSOC | None,
+    pv_limit: InverterRemoteDispatchPvLimit | None,
+) -> None:
+    signature = InverterInfo.REMOTE_DISPATCH_SIGNATURE
     api_client.inverter_details_response = {"energyStorageControl": "1"}
-    api_client.registers = {34502: -21931, 34503: 3}
+    api_client.registers = {34502: signature, 34503: raw_version}
 
     result = await create_inverter(api_client, INVERTER_SN)
 
-    assert result.info.remote_dispatch == (-21931, 3)
-    assert result.info.is_remote_dispatch_enabled
-    assert result.info.remote_dispatch_version == 3
-    assert result.remote_dispatch_master == InverterRemoteDispatchMaster()
-    assert result.remote_dispatch_failsafe == InverterRemoteDispatchFailsafe()
-    assert result.remote_dispatch_import_limit == InverterRemoteDispatchPowerLimit()
-    assert result.remote_dispatch_export_limit == InverterRemoteDispatchPowerLimit()
-    assert result.remote_dispatch_realtime == InverterRemoteDispatchCommand()
-    assert result.remote_dispatch_periods == InverterRemoteDispatchPeriods()
+    assert result.info.remote_dispatch == (signature, raw_version)
+    assert result.remote_dispatch == InverterRemoteDispatch(
+        version=ensure(DispatchVersion.from_register(version)),
+        failsafe=InverterRemoteDispatchFailsafe(),
+        import_limit=InverterRemoteDispatchPowerLimit(),
+        export_limit=InverterRemoteDispatchPowerLimit(),
+        realtime=InverterRemoteDispatchCommand(),
+        periods=InverterRemoteDispatchPeriods(),
+        reserve_soc=reserve_soc,
+        pv_limit=pv_limit,
+    )
 
 
-async def test_create_hybrid_inverter_dispatch_unavailable(api_client: FakeSolisApiClient) -> None:
+@pytest.mark.parametrize(
+    ("signature", "version"),
+    [
+        (0, 0),
+        (0, 3),
+        (InverterInfo.REMOTE_DISPATCH_SIGNATURE, 0),
+        (InverterInfo.REMOTE_DISPATCH_SIGNATURE, -1),
+        (1234, 3),
+    ],
+)
+async def test_create_hybrid_inverter_dispatch_unavailable(
+    api_client: FakeSolisApiClient, signature: int, version: int
+) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "1"}
-    api_client.registers = {34502: 0, 34503: 0}
+    api_client.registers = {34502: signature, 34503: version}
 
     result = await create_inverter(api_client, INVERTER_SN)
 
-    assert result.info.remote_dispatch == (0, 0)
-    assert result.remote_dispatch_master is None
-    assert result.remote_dispatch_failsafe is None
-    assert result.remote_dispatch_import_limit is None
-    assert result.remote_dispatch_export_limit is None
-    assert result.remote_dispatch_realtime is None
-    assert result.remote_dispatch_periods is None
+    assert result.info.remote_dispatch == (signature, version)
+    assert result.remote_dispatch is None
 
 
 @pytest.mark.parametrize("version", [1, 2, 3])
@@ -213,12 +241,13 @@ async def test_create_hybrid_inverter_dispatch_max_power(api_client: FakeSolisAp
         "powerStr": "kW",
         "parallelNumber": "1",
     }
-    api_client.registers = {34502: 0xAA55, 34503: version}
+    api_client.registers = {34502: InverterInfo.REMOTE_DISPATCH_SIGNATURE, 34503: version}
 
     result = await create_inverter(api_client, INVERTER_SN)
 
-    assert result.remote_dispatch_realtime == InverterRemoteDispatchCommand(max_power=10_000)
-    assert result.remote_dispatch_periods == InverterRemoteDispatchPeriods(max_power=10_000)
+    assert result.remote_dispatch is not None
+    assert result.remote_dispatch.realtime == InverterRemoteDispatchCommand(max_power=10_000)
+    assert result.remote_dispatch.periods == InverterRemoteDispatchPeriods(max_power=10_000)
 
 
 async def test_create_inverter_dispatch_registers_read_error(api_client: FakeSolisApiClient) -> None:

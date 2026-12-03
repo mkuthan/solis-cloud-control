@@ -10,9 +10,11 @@ from custom_components.solis_cloud_control.domain.remote_dispatch import (
     DispatchFunctions,
     DispatchMode,
     DispatchPowerLimit,
+    DispatchVersion,
     RemoteDispatch,
 )
 from custom_components.solis_cloud_control.utils.modbus import RegisterWrite
+from tests.helpers import ensure
 
 
 @pytest.fixture
@@ -28,24 +30,39 @@ def holding() -> list[int]:
 
 @pytest.fixture
 def dispatch(holding: list[int]) -> RemoteDispatch:
-    return RemoteDispatch.from_holding_registers(3, holding)
+    return RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
 
 
 def test_rejects_incomplete_holding_block() -> None:
     with pytest.raises(ValueError, match="holding registers"):
-        RemoteDispatch.from_holding_registers(3, [0] * (HOLDING_COUNT - 1))
+        RemoteDispatch.from_holding_registers(DispatchVersion.v3(), [0] * (HOLDING_COUNT - 1))
 
 
-def test_rejects_unknown_holding_layout(holding: list[int]) -> None:
-    with pytest.raises(ValueError, match="Unsupported Remote Dispatch version"):
-        RemoteDispatch.from_holding_registers(4, holding)
+@pytest.mark.parametrize(("raw", "expected"), [(1, 1), (2, 2), (3, 3), (4, 3), (0xFFFF, 3)])
+def test_version_from_register(raw: int, expected: int) -> None:
+    assert ensure(DispatchVersion.from_register(raw)).number == expected
+
+
+@pytest.mark.parametrize("raw", [0, -1])
+def test_version_from_register_rejects_missing_version(raw: int) -> None:
+    assert DispatchVersion.from_register(raw) is None
+
+
+def test_version_capabilities_grow_with_version() -> None:
+    v1, v2, v3 = DispatchVersion.v1(), DispatchVersion.v2(), DispatchVersion.v3()
+
+    assert not v1.has_reserve_soc and not v1.has_pv_limit
+    assert v2.has_reserve_soc and not v2.has_pv_limit
+    assert v3.has_reserve_soc and v3.has_pv_limit
+    assert v1.modes < v2.modes == v3.modes
+    assert v1.functions < v2.functions < v3.functions
 
 
 @pytest.mark.parametrize("version", [1, 2, 3])
 def test_decode_snapshot(holding: list[int], version: int) -> None:
-    dispatch = RemoteDispatch.from_holding_registers(version, holding)
+    dispatch = RemoteDispatch.from_holding_registers(ensure(DispatchVersion.from_register(version)), holding)
 
-    assert dispatch.version == version
+    assert dispatch.version == ensure(DispatchVersion.from_register(version))
     assert dispatch.settings.enabled is False
     assert dispatch.settings.failsafe_minutes == 5
     assert dispatch.settings.import_limit == DispatchPowerLimit(enabled=True, watts=None)
@@ -81,7 +98,7 @@ def test_decode_snapshot(holding: list[int], version: int) -> None:
 
 def test_unrecognized_period_data_does_not_hide_other_periods(holding: list[int]) -> None:
     holding[16:25] = [2, 0x1800, 0x003C, 99, 0, 0, 3, 0, 100]
-    dispatch = RemoteDispatch.from_holding_registers(3, holding)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
 
     first = dispatch.period(1)
     assert first.enabled is None
@@ -97,7 +114,7 @@ def test_edits_write_only_changed_blocks_and_preserve_directives(
     holding: list[int], version: int, command_count: int
 ) -> None:
     holding[92] = 0xFFFF  # Invalid directives and unsupported pairs must survive unrelated edits.
-    before = RemoteDispatch.from_holding_registers(version, holding)
+    before = RemoteDispatch.from_holding_registers(ensure(DispatchVersion.from_register(version)), holding)
     updated = before.with_realtime(replace(before.realtime, power_w=1230))
     updated = updated.with_period(6, replace(updated.period(6), start=time(7, 30)))
 
@@ -157,7 +174,7 @@ def test_reverting_edit_drops_pending_write(dispatch: RemoteDispatch) -> None:
 
 
 def test_start_requires_configured_failsafe() -> None:
-    dispatch = RemoteDispatch.from_holding_registers(3, [0] * HOLDING_COUNT)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), [0] * HOLDING_COUNT)
 
     with pytest.raises(ValueError, match="failsafe"):
         dispatch.start()
@@ -202,7 +219,7 @@ def test_settings_edit_cannot_bypass_start_or_failsafe_validation(dispatch: Remo
     ],
 )
 def test_rejects_invalid_command_edit(holding: list[int], version: int, edit: dict, message: str) -> None:
-    dispatch = RemoteDispatch.from_holding_registers(version, holding)
+    dispatch = RemoteDispatch.from_holding_registers(ensure(DispatchVersion.from_register(version)), holding)
 
     with pytest.raises(ValueError, match=message):
         dispatch.with_realtime(replace(dispatch.realtime, **edit))
@@ -219,7 +236,7 @@ def test_soc_ceiling_cannot_be_lowered_below_enabled_battery_reserve(dispatch: R
 def test_cannot_enable_pv_limit_with_out_of_range_setpoint(holding: list[int]) -> None:
     holding[8] = 0
     holding[12] = 10001
-    dispatch = RemoteDispatch.from_holding_registers(3, holding)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
     functions = replace(dispatch.realtime.functions, pv_limit_enabled=True)
 
     with pytest.raises(ValueError, match="PV limit"):
@@ -245,7 +262,7 @@ def test_enabling_period_preserves_times_and_command(dispatch: RemoteDispatch, h
 
 def test_enabling_period_requires_start_and_end(holding: list[int]) -> None:
     holding[17] = 0xFFFF
-    dispatch = RemoteDispatch.from_holding_registers(3, holding)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
 
     with pytest.raises(ValueError, match="start and end"):
         dispatch.with_period(1, replace(dispatch.period(1), enabled=True))
@@ -260,7 +277,7 @@ def test_period_edit_cannot_clear_time_while_enabled(dispatch: RemoteDispatch) -
 
 def test_can_disable_period_with_unrecognized_start_time(holding: list[int]) -> None:
     holding[16:18] = [1, 0xFFFF]
-    dispatch = RemoteDispatch.from_holding_registers(3, holding)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
 
     updated = dispatch.with_period(1, replace(dispatch.period(1), enabled=False))
 

@@ -44,7 +44,7 @@ async def async_setup_entry(
             )
         )
 
-    if inverter.remote_dispatch_realtime is not None:
+    if inverter.remote_dispatch is not None:
         entities.append(
             RemoteDispatchModeSelect(
                 coordinator=coordinator,
@@ -53,7 +53,7 @@ async def async_setup_entry(
                     name="Remote Dispatch Mode",
                     icon="mdi:state-machine",
                 ),
-                version=inverter.info.remote_dispatch_version,
+                modes=inverter.remote_dispatch.version.modes,
             )
         )
 
@@ -132,25 +132,15 @@ class RemoteDispatchModeSelect(RemoteDispatchEntity, SelectEntity):
         "Self-Consumption": DispatchMode.SELF_CONSUMPTION,
         "Feed-In Priority": DispatchMode.FEED_IN_PRIORITY,
     }
-    MODES_V1: ClassVar[frozenset[DispatchMode]] = frozenset(
-        {
-            DispatchMode.BATTERY_HOLD,
-            DispatchMode.BATTERY_POWER,
-            DispatchMode.GRID_POWER,
-            DispatchMode.GRID_PORT_POWER,
-        }
-    )
 
     def __init__(
         self,
         coordinator: SolisCloudControlCoordinator,
         entity_description: SelectEntityDescription,
-        version: int,
+        modes: frozenset[DispatchMode],
     ) -> None:
         super().__init__(coordinator, entity_description)
-        self._attr_options = [
-            option for option, mode in self.MODE_OPTIONS.items() if version >= 2 or mode in self.MODES_V1
-        ]
+        self._attr_options = [option for option, mode in self.MODE_OPTIONS.items() if mode in modes]
 
     async def async_select_option(self, option: str) -> None:
         updated = self.dispatch.with_realtime(replace(self.dispatch.realtime, mode=self.MODE_OPTIONS[option]))
