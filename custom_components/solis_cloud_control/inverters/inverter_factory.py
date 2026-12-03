@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -25,17 +26,21 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterPeakShavingBaselineSOC,
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
+    InverterRemoteDispatch,
     InverterRemoteDispatchCommand,
     InverterRemoteDispatchFailsafe,
-    InverterRemoteDispatchMaster,
     InverterRemoteDispatchPeriods,
     InverterRemoteDispatchPowerLimit,
+    InverterRemoteDispatchPvLimit,
+    InverterRemoteDispatchReserveSOC,
     InverterStorageMode,
     InverterTime,
 )
 
 if TYPE_CHECKING:
     from custom_components.solis_cloud_control.api.solis_api_protocol import SolisCloudControlApiProtocol
+
+_LOGGER = logging.getLogger(__name__)
 
 _MAX_RETRY_TIME_SECONDS = 60
 
@@ -105,21 +110,7 @@ def _create_hybrid_inverter(inverter_info: InverterInfo) -> Inverter:
         charge_discharge_slots = None
         charge_discharge_settings = InverterChargeDischargeSettings()
 
-    if inverter_info.is_remote_dispatch_enabled:
-        max_power = int(inverter_info.max_export_power)
-        remote_dispatch_realtime = InverterRemoteDispatchCommand(max_power=max_power)
-        remote_dispatch_periods = InverterRemoteDispatchPeriods(max_power=max_power)
-        remote_dispatch_master = InverterRemoteDispatchMaster()
-        remote_dispatch_failsafe = InverterRemoteDispatchFailsafe()
-        remote_dispatch_import_limit = InverterRemoteDispatchPowerLimit()
-        remote_dispatch_export_limit = InverterRemoteDispatchPowerLimit()
-    else:
-        remote_dispatch_realtime = None
-        remote_dispatch_periods = None
-        remote_dispatch_master = None
-        remote_dispatch_failsafe = None
-        remote_dispatch_import_limit = None
-        remote_dispatch_export_limit = None
+    remote_dispatch = create_remote_dispatch(inverter_info)
 
     max_export_power = InverterMaxExportPower(
         max_value=inverter_info.max_export_power, scale=inverter_info.max_export_power_scale
@@ -157,10 +148,29 @@ def _create_hybrid_inverter(inverter_info: InverterInfo) -> Inverter:
         peak_shaving_baseline_soc=InverterPeakShavingBaselineSOC(),
         grid_peak_shaving=InverterGridPeakShaving(),
         grid_peak_shaving_power=InverterGridPeakShavingPower(),
-        remote_dispatch_master=remote_dispatch_master,
-        remote_dispatch_failsafe=remote_dispatch_failsafe,
-        remote_dispatch_import_limit=remote_dispatch_import_limit,
-        remote_dispatch_export_limit=remote_dispatch_export_limit,
-        remote_dispatch_realtime=remote_dispatch_realtime,
-        remote_dispatch_periods=remote_dispatch_periods,
+        remote_dispatch=remote_dispatch,
+    )
+
+
+def create_remote_dispatch(inverter_info: InverterInfo) -> InverterRemoteDispatch | None:
+    version = inverter_info.remote_dispatch_version
+    if version is None or inverter_info.remote_dispatch is None:
+        return None
+
+    raw_version = inverter_info.remote_dispatch[1]
+    if raw_version > version.number:
+        _LOGGER.warning(
+            "Remote Dispatch version %s is newer than supported, using version %s layout", raw_version, version.number
+        )
+
+    max_power = int(inverter_info.max_export_power)
+    return InverterRemoteDispatch(
+        version=version,
+        failsafe=InverterRemoteDispatchFailsafe(),
+        import_limit=InverterRemoteDispatchPowerLimit(),
+        export_limit=InverterRemoteDispatchPowerLimit(),
+        realtime=InverterRemoteDispatchCommand(max_power=max_power),
+        periods=InverterRemoteDispatchPeriods(max_power=max_power),
+        reserve_soc=InverterRemoteDispatchReserveSOC() if version.has_reserve_soc else None,
+        pv_limit=InverterRemoteDispatchPvLimit() if version.has_pv_limit else None,
     )

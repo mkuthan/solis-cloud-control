@@ -111,7 +111,7 @@ ALL_REGISTERS: dict[int, int] = {
         pytest.param(
             {"energyStorageControl": "1"},
             {},
-            {34502: InverterInfo.REMOTE_DISPATCH_MODE, 34503: 1},
+            {34502: InverterInfo.REMOTE_DISPATCH_SIGNATURE, 34503: 1},
             {
                 Platform.DATETIME: 1,
                 Platform.NUMBER: 26,
@@ -126,7 +126,7 @@ ALL_REGISTERS: dict[int, int] = {
         pytest.param(
             {"energyStorageControl": "1"},
             {},
-            {34502: InverterInfo.REMOTE_DISPATCH_MODE, 34503: 2},
+            {34502: InverterInfo.REMOTE_DISPATCH_SIGNATURE, 34503: 2},
             {
                 Platform.DATETIME: 1,
                 Platform.NUMBER: 27,
@@ -141,7 +141,7 @@ ALL_REGISTERS: dict[int, int] = {
         pytest.param(
             {"energyStorageControl": "1"},
             {},
-            {34502: InverterInfo.REMOTE_DISPATCH_MODE, 34503: 3},
+            {34502: InverterInfo.REMOTE_DISPATCH_SIGNATURE, 34503: 3},
             {
                 Platform.DATETIME: 1,
                 Platform.NUMBER: 28,

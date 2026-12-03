@@ -26,6 +26,8 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterRemoteDispatchCommand,
     InverterRemoteDispatchFailsafe,
     InverterRemoteDispatchPowerLimit,
+    InverterRemoteDispatchPvLimit,
+    InverterRemoteDispatchReserveSOC,
 )
 from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
@@ -1413,7 +1415,7 @@ class TestMaxExportPowerScaled:
 class TestRemoteDispatchFailsafe:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -1476,7 +1478,7 @@ class TestRemoteDispatchFailsafe:
 class TestRemoteDispatchPowerLimit:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entities_registered(
@@ -1545,7 +1547,7 @@ class TestRemoteDispatchPowerLimit:
 class TestRemoteDispatchPower:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -1610,7 +1612,7 @@ class TestRemoteDispatchPower:
 class TestRemoteDispatchSocLimit:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entities_registered(
@@ -1681,7 +1683,7 @@ class TestRemoteDispatchSocLimit:
 class TestRemoteDispatchReserveSoc:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -1689,10 +1691,10 @@ class TestRemoteDispatchReserveSoc:
         hass: HomeAssistant,
         remote_dispatch_reserve_soc_entity_id: str,
     ) -> None:
-        command = InverterRemoteDispatchCommand()
+        reserve_soc = InverterRemoteDispatchReserveSOC()
         state = get_state(hass, remote_dispatch_reserve_soc_entity_id)
-        assert state.attributes.get("min") == command.soc_min_value
-        assert state.attributes.get("step") == command.soc_step
+        assert state.attributes.get("min") == reserve_soc.min_value
+        assert state.attributes.get("step") == reserve_soc.step
         assert state.attributes.get("unit_of_measurement") == "%"
 
     async def test_native_value(
@@ -1745,7 +1747,7 @@ class TestRemoteDispatchReserveSoc:
 class TestRemoteDispatchPvLimit:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_entity_registered(
@@ -1753,11 +1755,11 @@ class TestRemoteDispatchPvLimit:
         hass: HomeAssistant,
         remote_dispatch_pv_limit_entity_id: str,
     ) -> None:
-        command = InverterRemoteDispatchCommand()
+        pv_limit = InverterRemoteDispatchPvLimit()
         state = get_state(hass, remote_dispatch_pv_limit_entity_id)
-        assert state.attributes.get("min") == command.pv_limit_min_value
-        assert state.attributes.get("max") == command.pv_limit_max_value
-        assert state.attributes.get("step") == command.pv_limit_step
+        assert state.attributes.get("min") == pv_limit.min_value
+        assert state.attributes.get("max") == pv_limit.max_value
+        assert state.attributes.get("step") == pv_limit.step
         assert state.attributes.get("unit_of_measurement") == "%"
 
     async def test_native_value(
@@ -1789,7 +1791,7 @@ class TestRemoteDispatchPvLimit:
 class TestRemoteDispatchNumberVersions:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 1))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 1))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_v2_and_v3_entities_are_not_registered(

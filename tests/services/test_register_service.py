@@ -5,12 +5,17 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchVersion
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
+from custom_components.solis_cloud_control.inverters.inverter_factory import (
+    create_remote_dispatch,
+)
 from custom_components.solis_cloud_control.services.register_service import RegisterService, RegisterServiceError
 from tests.helpers import assert_registers
 
 if TYPE_CHECKING:
     from custom_components.solis_cloud_control.domain.remote_dispatch import RemoteDispatch
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterInfo
+    from custom_components.solis_cloud_control.inverters.inverter import Inverter
     from tests.fakes import FakeSolisApiClient
 
 _HOLDING_START = 44100
@@ -18,7 +23,7 @@ _HOLDING_START = 44100
 
 @pytest.fixture
 def any_inverter_info(any_inverter_info: InverterInfo) -> InverterInfo:
-    return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+    return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
 
 @pytest.fixture
@@ -59,20 +64,21 @@ async def test_read_decodes_signed_default_limit(
     assert dispatch.settings.import_limit.watts is None
 
 
-async def test_read_skips_unknown_version(
+async def test_read_uses_latest_known_layout_for_newer_version(
     api_client: FakeSolisApiClient, any_inverter: Inverter, any_inverter_info: InverterInfo
 ) -> None:
-    info = replace(any_inverter_info, remote_dispatch=(0xAA55, 4))
-    service = RegisterService(api_client, replace(any_inverter, info=info))
-    api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
+    info = replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 4))
+    inverter = replace(any_inverter, info=info, remote_dispatch=create_remote_dispatch(info))
 
-    assert await service.read_remote_dispatch() is None
+    dispatch = await RegisterService(api_client, inverter).read_remote_dispatch()
+
+    assert dispatch is not None
+    assert dispatch.version == DispatchVersion.v3()
 
 
 async def test_read_without_remote_dispatch(api_client: FakeSolisApiClient, any_inverter: Inverter) -> None:
     api_client.read_registers_error = SolisCloudControlApiError("registers must not be read")
-    info = replace(any_inverter.info, remote_dispatch=(0, 3))
-    service = RegisterService(api_client, replace(any_inverter, info=info))
+    service = RegisterService(api_client, replace(any_inverter, remote_dispatch=None))
 
     assert await service.read_remote_dispatch() is None
 

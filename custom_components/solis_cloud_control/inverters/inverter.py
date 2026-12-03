@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-from custom_components.solis_cloud_control.utils.modbus import to_u16
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchVersion
 from custom_components.solis_cloud_control.utils.safe_converters import (
     safe_convert_power_to_watts,
     safe_get_float_value,
@@ -12,8 +12,7 @@ from custom_components.solis_cloud_control.utils.safe_converters import (
 class InverterInfo:
     ENERGY_STORAGE_CONTROL_DISABLED: ClassVar[str] = "0"
     TOU_V2_MODE: ClassVar[str] = "43605"  # 0xAA55
-    REMOTE_DISPATCH_MODE: ClassVar[int] = 0xAA55
-    REMOTE_DISPATCH_VERSION_DEFAULT: ClassVar[int] = 0
+    REMOTE_DISPATCH_SIGNATURE: ClassVar[int] = 0xAA55
     MAX_EXPORT_POWER_DEFAULT: ClassVar[float] = 1_000_000
     MAX_EXPORT_POWER_STEP_DEFAULT: ClassVar[float] = 100
     MAX_EXPORT_POWER_SCALE_DEFAULT: ClassVar[float] = 1.0
@@ -50,15 +49,14 @@ class InverterInfo:
         return self.tou_v2_mode is not None and self.tou_v2_mode == self.TOU_V2_MODE
 
     @property
-    def is_remote_dispatch_enabled(self) -> bool:
-        return self.remote_dispatch is not None and to_u16(self.remote_dispatch[0]) == self.REMOTE_DISPATCH_MODE
-
-    @property
-    def remote_dispatch_version(self) -> int:
-        if self.remote_dispatch is not None:
-            return to_u16(self.remote_dispatch[1])
-        else:
-            return self.REMOTE_DISPATCH_VERSION_DEFAULT
+    def remote_dispatch_version(self) -> DispatchVersion | None:
+        """None unless the inverter reports the Remote Dispatch signature and a valid version."""
+        if self.remote_dispatch is None:
+            return None
+        signature, raw_version = self.remote_dispatch
+        if signature != self.REMOTE_DISPATCH_SIGNATURE:
+            return None
+        return DispatchVersion.from_register(raw_version)
 
     @property
     def max_export_power(self) -> float:
@@ -463,11 +461,6 @@ class InverterGridPeakShavingPower:
 
 
 @dataclass(frozen=True)
-class InverterRemoteDispatchMaster:
-    """Presence enables the Remote Dispatch master switch."""
-
-
-@dataclass(frozen=True)
 class InverterRemoteDispatchFailsafe:
     min_value: int = 1
     max_value: int = 1440
@@ -488,9 +481,19 @@ class InverterRemoteDispatchCommand:
     soc_min_value: float = 0
     soc_max_value: float = 100
     soc_step: float = 1
-    pv_limit_min_value: float = 0
-    pv_limit_max_value: float = 100
-    pv_limit_step: float = 0.01
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchReserveSOC:
+    min_value: float = 0
+    step: float = 1
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchPvLimit:
+    min_value: float = 0
+    max_value: float = 100
+    step: float = 0.01
 
 
 @dataclass(frozen=True)
@@ -510,6 +513,20 @@ class InverterRemoteDispatchPeriods:
             InverterRemoteDispatchPeriod(number=number, max_power=self.max_power)
             for number in range(1, self.PERIODS_COUNT + 1)
         )
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatch:
+    """Presence enables Remote Dispatch; optional parts exist only if the version supports them."""
+
+    version: DispatchVersion
+    failsafe: InverterRemoteDispatchFailsafe
+    import_limit: InverterRemoteDispatchPowerLimit
+    export_limit: InverterRemoteDispatchPowerLimit
+    realtime: InverterRemoteDispatchCommand
+    periods: InverterRemoteDispatchPeriods
+    reserve_soc: InverterRemoteDispatchReserveSOC | None = None
+    pv_limit: InverterRemoteDispatchPvLimit | None = None
 
 
 @dataclass(frozen=True)
@@ -538,9 +555,4 @@ class Inverter:
     peak_shaving_baseline_soc: InverterPeakShavingBaselineSOC | None = None
     grid_peak_shaving: InverterGridPeakShaving | None = None
     grid_peak_shaving_power: InverterGridPeakShavingPower | None = None
-    remote_dispatch_master: InverterRemoteDispatchMaster | None = None
-    remote_dispatch_failsafe: InverterRemoteDispatchFailsafe | None = None
-    remote_dispatch_import_limit: InverterRemoteDispatchPowerLimit | None = None
-    remote_dispatch_export_limit: InverterRemoteDispatchPowerLimit | None = None
-    remote_dispatch_realtime: InverterRemoteDispatchCommand | None = None
-    remote_dispatch_periods: InverterRemoteDispatchPeriods | None = None
+    remote_dispatch: InverterRemoteDispatch | None = None

@@ -36,6 +36,8 @@ if TYPE_CHECKING:
         InverterRemoteDispatchCommand,
         InverterRemoteDispatchFailsafe,
         InverterRemoteDispatchPowerLimit,
+        InverterRemoteDispatchPvLimit,
+        InverterRemoteDispatchReserveSOC,
     )
 
     from .coordinator import SolisCloudControlCoordinator
@@ -326,54 +328,40 @@ async def async_setup_entry(
             )
         )
 
-    if inverter.remote_dispatch_failsafe is not None:
-        entities.append(
-            RemoteDispatchFailsafe(
-                coordinator=coordinator,
-                entity_description=NumberEntityDescription(
-                    key="remote_dispatch_failsafe",
-                    name="Remote Dispatch Failsafe",
-                    icon="mdi:timer-alert-outline",
-                ),
-                inverter_remote_dispatch_failsafe=inverter.remote_dispatch_failsafe,
-            )
-        )
+    remote_dispatch = inverter.remote_dispatch
 
-    if inverter.remote_dispatch_import_limit is not None:
-        entities.append(
-            RemoteDispatchPowerLimit(
-                coordinator=coordinator,
-                entity_description=NumberEntityDescription(
-                    key="remote_dispatch_import_limit",
-                    name="Remote Dispatch Import Limit",
-                    icon="mdi:transmission-tower-import",
-                ),
-                inverter_remote_dispatch_power_limit=inverter.remote_dispatch_import_limit,
-                limit_type="import",
-            )
-        )
-
-    if inverter.remote_dispatch_export_limit is not None:
-        entities.append(
-            RemoteDispatchPowerLimit(
-                coordinator=coordinator,
-                entity_description=NumberEntityDescription(
-                    key="remote_dispatch_export_limit",
-                    name="Remote Dispatch Export Limit",
-                    icon="mdi:transmission-tower-export",
-                ),
-                inverter_remote_dispatch_power_limit=inverter.remote_dispatch_export_limit,
-                limit_type="export",
-            )
-        )
-
-    remote_dispatch_realtime = inverter.remote_dispatch_realtime
-
-    if remote_dispatch_realtime is not None:
-        remote_dispatch_version = inverter.info.remote_dispatch_version
-
+    if remote_dispatch is not None:
         entities.extend(
             [
+                RemoteDispatchFailsafe(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_failsafe",
+                        name="Remote Dispatch Failsafe",
+                        icon="mdi:timer-alert-outline",
+                    ),
+                    inverter_remote_dispatch_failsafe=remote_dispatch.failsafe,
+                ),
+                RemoteDispatchPowerLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_import_limit",
+                        name="Remote Dispatch Import Limit",
+                        icon="mdi:transmission-tower-import",
+                    ),
+                    inverter_remote_dispatch_power_limit=remote_dispatch.import_limit,
+                    limit_type="import",
+                ),
+                RemoteDispatchPowerLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_export_limit",
+                        name="Remote Dispatch Export Limit",
+                        icon="mdi:transmission-tower-export",
+                    ),
+                    inverter_remote_dispatch_power_limit=remote_dispatch.export_limit,
+                    limit_type="export",
+                ),
                 RemoteDispatchPower(
                     coordinator=coordinator,
                     entity_description=NumberEntityDescription(
@@ -381,7 +369,7 @@ async def async_setup_entry(
                         name="Remote Dispatch Power",
                         icon="mdi:flash",
                     ),
-                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
                 ),
                 RemoteDispatchSocLimit(
                     coordinator=coordinator,
@@ -390,7 +378,7 @@ async def async_setup_entry(
                         name="Remote Dispatch SOC Min",
                         icon="mdi:battery-arrow-down",
                     ),
-                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
                     limit_type="min",
                 ),
                 RemoteDispatchSocLimit(
@@ -400,13 +388,13 @@ async def async_setup_entry(
                         name="Remote Dispatch SOC Max",
                         icon="mdi:battery-arrow-up",
                     ),
-                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
                     limit_type="max",
                 ),
             ]
         )
 
-        if remote_dispatch_version >= 2:
+        if remote_dispatch.reserve_soc is not None:
             entities.append(
                 RemoteDispatchReserveSoc(
                     coordinator=coordinator,
@@ -415,11 +403,11 @@ async def async_setup_entry(
                         name="Remote Dispatch Battery Reserve SOC",
                         icon="mdi:battery-heart-outline",
                     ),
-                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    inverter_remote_dispatch_reserve_soc=remote_dispatch.reserve_soc,
                 )
             )
 
-        if remote_dispatch_version >= 3:
+        if remote_dispatch.pv_limit is not None:
             entities.append(
                 RemoteDispatchPvLimit(
                     coordinator=coordinator,
@@ -428,7 +416,7 @@ async def async_setup_entry(
                         name="Remote Dispatch PV Limit",
                         icon="mdi:solar-power-variant",
                     ),
-                    inverter_remote_dispatch_command=remote_dispatch_realtime,
+                    inverter_remote_dispatch_pv_limit=remote_dispatch.pv_limit,
                 )
             )
 
@@ -968,12 +956,12 @@ class RemoteDispatchReserveSoc(RemoteDispatchEntity, NumberEntity):
         self,
         coordinator: SolisCloudControlCoordinator,
         entity_description: NumberEntityDescription,
-        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+        inverter_remote_dispatch_reserve_soc: InverterRemoteDispatchReserveSOC,
     ) -> None:
         super().__init__(coordinator, entity_description)
 
-        self._attr_native_min_value = inverter_remote_dispatch_command.soc_min_value
-        self._attr_native_step = inverter_remote_dispatch_command.soc_step
+        self._attr_native_min_value = inverter_remote_dispatch_reserve_soc.min_value
+        self._attr_native_step = inverter_remote_dispatch_reserve_soc.step
         self._attr_device_class = NumberDeviceClass.BATTERY
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_mode = NumberMode.BOX
@@ -997,13 +985,13 @@ class RemoteDispatchPvLimit(RemoteDispatchEntity, NumberEntity):
         self,
         coordinator: SolisCloudControlCoordinator,
         entity_description: NumberEntityDescription,
-        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+        inverter_remote_dispatch_pv_limit: InverterRemoteDispatchPvLimit,
     ) -> None:
         super().__init__(coordinator, entity_description)
 
-        self._attr_native_min_value = inverter_remote_dispatch_command.pv_limit_min_value
-        self._attr_native_max_value = inverter_remote_dispatch_command.pv_limit_max_value
-        self._attr_native_step = inverter_remote_dispatch_command.pv_limit_step
+        self._attr_native_min_value = inverter_remote_dispatch_pv_limit.min_value
+        self._attr_native_max_value = inverter_remote_dispatch_pv_limit.max_value
+        self._attr_native_step = inverter_remote_dispatch_pv_limit.step
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_mode = NumberMode.BOX
 

@@ -34,14 +34,10 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterPeakShavingBaselineSOC,
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
-    InverterRemoteDispatchCommand,
-    InverterRemoteDispatchFailsafe,
-    InverterRemoteDispatchMaster,
-    InverterRemoteDispatchPeriods,
-    InverterRemoteDispatchPowerLimit,
     InverterStorageMode,
     InverterTime,
 )
+from custom_components.solis_cloud_control.inverters.inverter_factory import create_remote_dispatch
 from tests.fakes import FakeSolisApiClient
 
 if TYPE_CHECKING:
@@ -131,12 +127,7 @@ def any_inverter(any_inverter_info: InverterInfo) -> Inverter:
         peak_shaving_baseline_soc=InverterPeakShavingBaselineSOC(),
         grid_peak_shaving=InverterGridPeakShaving(),
         grid_peak_shaving_power=InverterGridPeakShavingPower(),
-        remote_dispatch_master=InverterRemoteDispatchMaster(),
-        remote_dispatch_failsafe=InverterRemoteDispatchFailsafe(),
-        remote_dispatch_import_limit=InverterRemoteDispatchPowerLimit(),
-        remote_dispatch_export_limit=InverterRemoteDispatchPowerLimit(),
-        remote_dispatch_realtime=InverterRemoteDispatchCommand(),
-        remote_dispatch_periods=InverterRemoteDispatchPeriods(),
+        remote_dispatch=create_remote_dispatch(any_inverter_info),
     )
 
 

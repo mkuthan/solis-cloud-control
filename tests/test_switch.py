@@ -7,6 +7,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.solis_cloud_control.const import DOMAIN
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
@@ -16,7 +17,6 @@ if TYPE_CHECKING:
     from custom_components.solis_cloud_control.inverters.inverter import (
         Inverter,
         InverterChargeDischargeSlots,
-        InverterInfo,
     )
     from tests.fakes import FakeSolisApiClient
 
@@ -898,7 +898,7 @@ class TestGridPeakShavingSwitch:
 class TestRemoteDispatchMasterSwitch:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.parametrize(("master", "expected"), [(0, "off"), (1, "on")])
     async def test_is_on(
@@ -969,7 +969,7 @@ class TestRemoteDispatchMasterSwitch:
 class TestRemoteDispatchLimitEnabledSwitch:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.parametrize(
         ("entity_key", "switches", "expected"),
@@ -1050,7 +1050,7 @@ class TestRemoteDispatchLimitEnabledSwitch:
 class TestRemoteDispatchFunctionSwitch:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     @pytest.mark.parametrize(
         ("entity_key", "on_word", "off_word"),
@@ -1126,7 +1126,7 @@ class TestRemoteDispatchFunctionSwitch:
 class TestRemoteDispatchFunctionSwitchV1:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 1))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 1))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_only_v1_functions_registered(
@@ -1145,7 +1145,7 @@ class TestRemoteDispatchFunctionSwitchV1:
 class TestRemoteDispatchFunctionSwitchV2:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 2))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 2))
 
     @pytest.mark.usefixtures("setup_integration")
     async def test_only_v1_and_v2_functions_registered(

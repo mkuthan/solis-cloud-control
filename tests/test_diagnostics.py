@@ -5,13 +5,14 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from custom_components.solis_cloud_control.diagnostics import async_get_config_entry_diagnostics
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.solis_cloud_control.data import SolisCloudControlConfigEntry
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterInfo
+    from custom_components.solis_cloud_control.inverters.inverter import Inverter
     from tests.helpers import SetData, SetRegisters
 
 
@@ -39,7 +40,7 @@ async def test_diagnostics(
 class TestRemoteDispatchDiagnostics:
     @pytest.fixture
     def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
-        return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
     async def test_includes_decoded_dispatch_without_register_images(
         self, hass: HomeAssistant, setup_integration: MockConfigEntry, set_registers: SetRegisters

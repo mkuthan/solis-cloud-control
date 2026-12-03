@@ -168,7 +168,9 @@ async def async_setup_entry(
             )
         )
 
-    if inverter.remote_dispatch_master is not None:
+    remote_dispatch = inverter.remote_dispatch
+
+    if remote_dispatch is not None:
         entities.append(
             RemoteDispatchMasterSwitch(
                 coordinator=coordinator,
@@ -179,8 +181,6 @@ async def async_setup_entry(
                 ),
             )
         )
-
-    if inverter.remote_dispatch_import_limit is not None:
         entities.append(
             RemoteDispatchLimitEnabledSwitch(
                 coordinator=coordinator,
@@ -192,8 +192,6 @@ async def async_setup_entry(
                 limit_type="import",
             )
         )
-
-    if inverter.remote_dispatch_export_limit is not None:
         entities.append(
             RemoteDispatchLimitEnabledSwitch(
                 coordinator=coordinator,
@@ -205,12 +203,8 @@ async def async_setup_entry(
                 limit_type="export",
             )
         )
-
-    if inverter.remote_dispatch_realtime is not None:
-        remote_dispatch_version = inverter.info.remote_dispatch_version
-
-        entities.extend(
-            [
+        if "pv_shutdown" in remote_dispatch.version.functions:
+            entities.append(
                 RemoteDispatchFunctionSwitch(
                     coordinator=coordinator,
                     entity_description=SwitchEntityDescription(
@@ -219,7 +213,11 @@ async def async_setup_entry(
                         icon="mdi:solar-power",
                     ),
                     function="pv_shutdown",
-                ),
+                )
+            )
+
+        if "digital_output_closed" in remote_dispatch.version.functions:
+            entities.append(
                 RemoteDispatchFunctionSwitch(
                     coordinator=coordinator,
                     entity_description=SwitchEntityDescription(
@@ -228,7 +226,11 @@ async def async_setup_entry(
                         icon="mdi:electric-switch-closed",
                     ),
                     function="digital_output_closed",
-                ),
+                )
+            )
+
+        if "allow_grid_charge" in remote_dispatch.version.functions:
+            entities.append(
                 RemoteDispatchFunctionSwitch(
                     coordinator=coordinator,
                     entity_description=SwitchEntityDescription(
@@ -237,7 +239,11 @@ async def async_setup_entry(
                         icon="mdi:battery-charging-outline",
                     ),
                     function="allow_grid_charge",
-                ),
+                )
+            )
+
+        if "off_grid_battery_standby" in remote_dispatch.version.functions:
+            entities.append(
                 RemoteDispatchFunctionSwitch(
                     coordinator=coordinator,
                     entity_description=SwitchEntityDescription(
@@ -246,44 +252,49 @@ async def async_setup_entry(
                         icon="mdi:battery-sync-outline",
                     ),
                     function="off_grid_battery_standby",
-                ),
-            ]
-        )
-
-        if remote_dispatch_version >= 2:
-            entities.extend(
-                [
-                    RemoteDispatchFunctionSwitch(
-                        coordinator=coordinator,
-                        entity_description=SwitchEntityDescription(
-                            key="remote_dispatch_battery_reserve_enabled",
-                            name="Remote Dispatch Battery Reserve",
-                            icon="mdi:battery-heart-outline",
-                        ),
-                        function="battery_reserve_enabled",
-                    ),
-                    RemoteDispatchFunctionSwitch(
-                        coordinator=coordinator,
-                        entity_description=SwitchEntityDescription(
-                            key="remote_dispatch_disable_discharge",
-                            name="Remote Dispatch Disable Discharge",
-                            icon="mdi:battery-minus-outline",
-                        ),
-                        function="disable_discharge",
-                    ),
-                    RemoteDispatchFunctionSwitch(
-                        coordinator=coordinator,
-                        entity_description=SwitchEntityDescription(
-                            key="remote_dispatch_demand_control_enabled",
-                            name="Remote Dispatch Demand Control",
-                            icon="mdi:chart-bell-curve",
-                        ),
-                        function="demand_control_enabled",
-                    ),
-                ]
+                )
             )
 
-        if remote_dispatch_version >= 3:
+        if "battery_reserve_enabled" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_battery_reserve_enabled",
+                        name="Remote Dispatch Battery Reserve",
+                        icon="mdi:battery-heart-outline",
+                    ),
+                    function="battery_reserve_enabled",
+                )
+            )
+
+        if "disable_discharge" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_disable_discharge",
+                        name="Remote Dispatch Disable Discharge",
+                        icon="mdi:battery-minus-outline",
+                    ),
+                    function="disable_discharge",
+                )
+            )
+
+        if "demand_control_enabled" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_demand_control_enabled",
+                        name="Remote Dispatch Demand Control",
+                        icon="mdi:chart-bell-curve",
+                    ),
+                    function="demand_control_enabled",
+                )
+            )
+
+        if "pv_limit_enabled" in remote_dispatch.version.functions:
             entities.append(
                 RemoteDispatchFunctionSwitch(
                     coordinator=coordinator,

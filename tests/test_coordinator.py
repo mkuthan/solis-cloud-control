@@ -10,7 +10,12 @@ from custom_components.solis_cloud_control.coordinator import SolisCloudControlC
 from custom_components.solis_cloud_control.domain.remote_dispatch import (
     HOLDING_COUNT,
     HOLDING_START,
+    DispatchVersion,
     RemoteDispatch,
+)
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
+from custom_components.solis_cloud_control.inverters.inverter_factory import (
+    create_remote_dispatch,
 )
 from custom_components.solis_cloud_control.services.cid_service import CidService, CidServiceError
 from custom_components.solis_cloud_control.services.register_service import RegisterService, RegisterServiceError
@@ -20,13 +25,13 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterInfo
+    from custom_components.solis_cloud_control.inverters.inverter import Inverter
     from tests.fakes import FakeSolisApiClient
 
 
 @pytest.fixture
 def any_inverter_info(any_inverter_info: InverterInfo) -> InverterInfo:
-    return replace(any_inverter_info, remote_dispatch=(0xAA55, 3))
+    return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
 
 
 @pytest.fixture
@@ -68,15 +73,15 @@ async def test_async_update_data_decodes_remote_dispatch(
     assert data.remote_dispatch.settings.failsafe_minutes == 15
 
 
-async def test_async_update_data_unknown_dispatch_version(
+async def test_async_update_data_newer_dispatch_version_uses_latest_layout(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     api_client: FakeSolisApiClient,
     any_inverter: Inverter,
     any_inverter_info: InverterInfo,
 ) -> None:
-    info = replace(any_inverter_info, remote_dispatch=(0xAA55, 4))
-    inverter = replace(any_inverter, info=info)
+    info = replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 4))
+    inverter = replace(any_inverter, info=info, remote_dispatch=create_remote_dispatch(info))
     coordinator = SolisCloudControlCoordinator(
         hass=hass,
         config_entry=mock_config_entry,
@@ -86,7 +91,8 @@ async def test_async_update_data_unknown_dispatch_version(
 
     data = await coordinator._async_update_data()
 
-    assert data.remote_dispatch is None
+    assert data.remote_dispatch is not None
+    assert data.remote_dispatch.version == DispatchVersion.v3()
 
 
 async def test_async_update_data_register_service_error(
@@ -139,7 +145,7 @@ async def test_control_success(
 async def test_control_preserves_remote_dispatch(coordinator: SolisCloudControlCoordinator) -> None:
     any_cid = 123
     any_value = "any_value"
-    remote_dispatch = RemoteDispatch.from_holding_registers(3, [0] * HOLDING_COUNT)
+    remote_dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), [0] * HOLDING_COUNT)
 
     coordinator.data = SolisCloudControlData(cids={any_cid: "initial_value"}, remote_dispatch=remote_dispatch)
 
@@ -250,7 +256,7 @@ async def test_async_update_dispatch_service_error(
 
 async def test_async_update_dispatch_without_state(coordinator: SolisCloudControlCoordinator) -> None:
     coordinator.data = SolisCloudControlData()
-    dispatch = RemoteDispatch.from_holding_registers(3, [0] * HOLDING_COUNT)
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), [0] * HOLDING_COUNT)
 
     with pytest.raises(RegisterServiceError, match="not available"):
         await coordinator.async_update_dispatch(dispatch.with_failsafe_minutes(15))
