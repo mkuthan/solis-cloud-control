@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchVersion
 from custom_components.solis_cloud_control.inverters.inverter import (
     Inverter,
     InverterAllowExport,
@@ -27,10 +28,19 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterPeakShavingBaselineSOC,
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
+    InverterRemoteDispatch,
+    InverterRemoteDispatchCommand,
+    InverterRemoteDispatchFailsafe,
+    InverterRemoteDispatchPeriods,
+    InverterRemoteDispatchPowerLimit,
+    InverterRemoteDispatchPvLimit,
+    InverterRemoteDispatchReserveSOC,
     InverterStorageMode,
     InverterTime,
 )
-from custom_components.solis_cloud_control.inverters.inverter_factory import create_inverter
+from custom_components.solis_cloud_control.inverters.inverter_factory import (
+    create_inverter,
+)
 from tests.helpers import ensure
 
 if TYPE_CHECKING:
@@ -69,6 +79,7 @@ async def test_create_inverter_info(api_client: FakeSolisApiClient) -> None:
     assert result.parallel_number == "any parallel number"
     assert result.parallel_battery == "any parallel battery"
     assert result.tou_v2_mode is None
+    assert result.remote_dispatch == (0, 0)
 
 
 async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClient) -> None:
@@ -85,6 +96,7 @@ async def test_create_inverter_info_missing_fields(api_client: FakeSolisApiClien
     assert result.power is None
     assert result.power_unit is None
     assert result.tou_v2_mode is None
+    assert result.remote_dispatch == (0, 0)
 
 
 async def test_create_inverter_details_error(api_client: FakeSolisApiClient) -> None:
@@ -96,6 +108,8 @@ async def test_create_inverter_details_error(api_client: FakeSolisApiClient) -> 
 
 async def test_create_string_inverter(api_client: FakeSolisApiClient) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "0"}
+
+    api_client.read_registers_error = SolisCloudControlApiError("string inverters must not read dispatch registers")
 
     result = await create_inverter(api_client, INVERTER_SN)
 
@@ -138,6 +152,7 @@ async def test_create_hybrid_inverter(api_client: FakeSolisApiClient) -> None:
         peak_shaving_baseline_soc=InverterPeakShavingBaselineSOC(),
         grid_peak_shaving=InverterGridPeakShaving(),
         grid_peak_shaving_power=InverterGridPeakShavingPower(),
+        remote_dispatch=None,
     )
 
     assert result == expected
@@ -156,6 +171,88 @@ async def test_create_hybrid_inverter_tou_v2_enabled(api_client: FakeSolisApiCli
 async def test_create_inverter_tou_v2_read_error(api_client: FakeSolisApiClient) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "1"}
     api_client.read_error = SolisCloudControlApiError("any error")
+
+    with pytest.raises(SolisCloudControlApiError):
+        await create_inverter(api_client, INVERTER_SN)
+
+
+@pytest.mark.parametrize(
+    ("raw_version", "version", "reserve_soc", "pv_limit"),
+    [
+        (1, 1, None, None),
+        (2, 2, InverterRemoteDispatchReserveSOC(), None),
+        (3, 3, InverterRemoteDispatchReserveSOC(), InverterRemoteDispatchPvLimit()),
+        (4, 3, InverterRemoteDispatchReserveSOC(), InverterRemoteDispatchPvLimit()),
+    ],
+)
+async def test_create_hybrid_inverter_dispatch_enabled(
+    api_client: FakeSolisApiClient,
+    raw_version: int,
+    version: int,
+    reserve_soc: InverterRemoteDispatchReserveSOC | None,
+    pv_limit: InverterRemoteDispatchPvLimit | None,
+) -> None:
+    signature = InverterInfo.REMOTE_DISPATCH_SIGNATURE
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.registers = {34502: signature, 34503: raw_version}
+
+    result = await create_inverter(api_client, INVERTER_SN)
+
+    assert result.info.remote_dispatch == (signature, raw_version)
+    assert result.remote_dispatch == InverterRemoteDispatch(
+        version=ensure(DispatchVersion.from_register(version)),
+        failsafe=InverterRemoteDispatchFailsafe(),
+        import_limit=InverterRemoteDispatchPowerLimit(),
+        export_limit=InverterRemoteDispatchPowerLimit(),
+        realtime=InverterRemoteDispatchCommand(),
+        periods=InverterRemoteDispatchPeriods(),
+        reserve_soc=reserve_soc,
+        pv_limit=pv_limit,
+    )
+
+
+@pytest.mark.parametrize(
+    ("signature", "version"),
+    [
+        (0, 0),
+        (0, 3),
+        (InverterInfo.REMOTE_DISPATCH_SIGNATURE, 0),
+        (InverterInfo.REMOTE_DISPATCH_SIGNATURE, -1),
+        (1234, 3),
+    ],
+)
+async def test_create_hybrid_inverter_dispatch_unavailable(
+    api_client: FakeSolisApiClient, signature: int, version: int
+) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.registers = {34502: signature, 34503: version}
+
+    result = await create_inverter(api_client, INVERTER_SN)
+
+    assert result.info.remote_dispatch == (signature, version)
+    assert result.remote_dispatch is None
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+async def test_create_hybrid_inverter_dispatch_max_power(api_client: FakeSolisApiClient, version: int) -> None:
+    api_client.inverter_details_response = {
+        "energyStorageControl": "1",
+        "power": "10",
+        "powerStr": "kW",
+        "parallelNumber": "1",
+    }
+    api_client.registers = {34502: InverterInfo.REMOTE_DISPATCH_SIGNATURE, 34503: version}
+
+    result = await create_inverter(api_client, INVERTER_SN)
+
+    assert result.remote_dispatch is not None
+    assert result.remote_dispatch.realtime == InverterRemoteDispatchCommand(max_power=10_000)
+    assert result.remote_dispatch.periods == InverterRemoteDispatchPeriods(max_power=10_000)
+
+
+async def test_create_inverter_dispatch_registers_read_error(api_client: FakeSolisApiClient) -> None:
+    api_client.inverter_details_response = {"energyStorageControl": "1"}
+    api_client.read_registers_error = SolisCloudControlApiError("any error")
 
     with pytest.raises(SolisCloudControlApiError):
         await create_inverter(api_client, INVERTER_SN)

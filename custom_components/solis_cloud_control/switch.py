@@ -1,11 +1,12 @@
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
 
-from .entity import SolisCloudControlEntity
+from .entity import RemoteDispatchEntity, SolisCloudControlEntity
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -25,6 +26,18 @@ if TYPE_CHECKING:
     from .coordinator import SolisCloudControlCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Keys mirror the DispatchFunctions fields so a typo fails type checking instead of at runtime.
+type RemoteDispatchFunction = Literal[
+    "pv_shutdown",
+    "digital_output_closed",
+    "allow_grid_charge",
+    "off_grid_battery_standby",
+    "battery_reserve_enabled",
+    "disable_discharge",
+    "demand_control_enabled",
+    "pv_limit_enabled",
+]
 
 
 async def async_setup_entry(
@@ -155,6 +168,145 @@ async def async_setup_entry(
             )
         )
 
+    remote_dispatch = inverter.remote_dispatch
+
+    if remote_dispatch is not None:
+        entities.append(
+            RemoteDispatchMasterSwitch(
+                coordinator=coordinator,
+                entity_description=SwitchEntityDescription(
+                    key="remote_dispatch_master",
+                    name="Remote Dispatch",
+                    icon="mdi:timer-play-outline",
+                ),
+            )
+        )
+        entities.append(
+            RemoteDispatchLimitEnabledSwitch(
+                coordinator=coordinator,
+                entity_description=SwitchEntityDescription(
+                    key="remote_dispatch_import_limit_enabled",
+                    name="Remote Dispatch Import Limit Enabled",
+                    icon="mdi:transmission-tower-import",
+                ),
+                limit_type="import",
+            )
+        )
+        entities.append(
+            RemoteDispatchLimitEnabledSwitch(
+                coordinator=coordinator,
+                entity_description=SwitchEntityDescription(
+                    key="remote_dispatch_export_limit_enabled",
+                    name="Remote Dispatch Export Limit Enabled",
+                    icon="mdi:transmission-tower-export",
+                ),
+                limit_type="export",
+            )
+        )
+        if "pv_shutdown" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_pv_shutdown",
+                        name="Remote Dispatch PV Shutdown",
+                        icon="mdi:solar-power",
+                    ),
+                    function="pv_shutdown",
+                )
+            )
+
+        if "digital_output_closed" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_digital_output_closed",
+                        name="Remote Dispatch Digital Output Closed",
+                        icon="mdi:electric-switch-closed",
+                    ),
+                    function="digital_output_closed",
+                )
+            )
+
+        if "allow_grid_charge" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_allow_grid_charge",
+                        name="Remote Dispatch Allow Grid Charge",
+                        icon="mdi:battery-charging-outline",
+                    ),
+                    function="allow_grid_charge",
+                )
+            )
+
+        if "off_grid_battery_standby" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_off_grid_battery_standby",
+                        name="Remote Dispatch Off-Grid Battery Standby",
+                        icon="mdi:battery-sync-outline",
+                    ),
+                    function="off_grid_battery_standby",
+                )
+            )
+
+        if "battery_reserve_enabled" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_battery_reserve_enabled",
+                        name="Remote Dispatch Battery Reserve",
+                        icon="mdi:battery-heart-outline",
+                    ),
+                    function="battery_reserve_enabled",
+                )
+            )
+
+        if "disable_discharge" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_disable_discharge",
+                        name="Remote Dispatch Disable Discharge",
+                        icon="mdi:battery-minus-outline",
+                    ),
+                    function="disable_discharge",
+                )
+            )
+
+        if "demand_control_enabled" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_demand_control_enabled",
+                        name="Remote Dispatch Demand Control",
+                        icon="mdi:chart-bell-curve",
+                    ),
+                    function="demand_control_enabled",
+                )
+            )
+
+        if "pv_limit_enabled" in remote_dispatch.version.functions:
+            entities.append(
+                RemoteDispatchFunctionSwitch(
+                    coordinator=coordinator,
+                    entity_description=SwitchEntityDescription(
+                        key="remote_dispatch_pv_limit_enabled",
+                        name="Remote Dispatch PV Limit Enabled",
+                        icon="mdi:solar-power-variant",
+                    ),
+                    function="pv_limit_enabled",
+                )
+            )
+
     async_add_entities(entities)
 
 
@@ -177,8 +329,8 @@ class OnOffSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_on_off.off_cid, self.inverter_on_off.off_value)
 
     def _update_attrs(self) -> None:
-        on_value = self.coordinator.data.get(self.inverter_on_off.on_cid)
-        off_value = self.coordinator.data.get(self.inverter_on_off.off_cid)
+        on_value = self.coordinator.data.cids.get(self.inverter_on_off.on_cid)
+        off_value = self.coordinator.data.cids.get(self.inverter_on_off.off_cid)
 
         same_values = on_value == off_value
         valid_values = self.inverter_on_off.is_valid_value(on_value) and self.inverter_on_off.is_valid_value(off_value)
@@ -214,7 +366,7 @@ class AllowExportSwitch(SolisCloudControlEntity, SwitchEntity):
             return self.inverter_allow_export.off_value
 
     def _update_attrs(self) -> None:
-        value = self.coordinator.data.get(self.inverter_allow_export.cid)
+        value = self.coordinator.data.cids.get(self.inverter_allow_export.cid)
         self._attr_is_on = value == "0" if value is not None else None
 
 
@@ -243,7 +395,7 @@ class SlotV2Switch(SolisCloudControlEntity, SwitchEntity):
 
     def _calculate_old_value(self) -> str:
         slots = self.inverter_charge_discharge_slots
-        data = self.coordinator.data
+        data = self.coordinator.data.cids
 
         slot_states = {
             slots.bit_charge_slot1: data.get(slots.charge_slot1.switch_cid) == "1",
@@ -268,7 +420,7 @@ class SlotV2Switch(SolisCloudControlEntity, SwitchEntity):
         return str(value)
 
     def _update_attrs(self) -> None:
-        value = self.coordinator.data.get(self.inverter_charge_discharge_slot.switch_cid)
+        value = self.coordinator.data.cids.get(self.inverter_charge_discharge_slot.switch_cid)
         self._attr_is_on = value == "1" if value is not None else None
 
 
@@ -283,7 +435,7 @@ class BatteryReserveSwitch(SolisCloudControlEntity, SwitchEntity):
         self.inverter_storage_mode = inverter_storage_mode
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -298,7 +450,7 @@ class BatteryReserveSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -313,7 +465,7 @@ class BatteryReserveSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     def _update_attrs(self) -> None:
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -334,7 +486,7 @@ class AllowGridChargingSwitch(SolisCloudControlEntity, SwitchEntity):
         self.inverter_storage_mode = inverter_storage_mode
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -349,7 +501,7 @@ class AllowGridChargingSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -364,7 +516,7 @@ class AllowGridChargingSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     def _update_attrs(self) -> None:
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -385,7 +537,7 @@ class TimeOfUseSwitch(SolisCloudControlEntity, SwitchEntity):
         self.inverter_storage_mode = inverter_storage_mode
 
     async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -400,7 +552,7 @@ class TimeOfUseSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -415,7 +567,7 @@ class TimeOfUseSwitch(SolisCloudControlEntity, SwitchEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     def _update_attrs(self) -> None:
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -452,7 +604,7 @@ class MpptScanningSwitch(SolisCloudControlEntity, SwitchEntity):
             return self.inverter_mppt_scanning.off_value
 
     def _update_attrs(self) -> None:
-        value = self.coordinator.data.get(self.inverter_mppt_scanning.cid)
+        value = self.coordinator.data.cids.get(self.inverter_mppt_scanning.cid)
         self._attr_is_on = value == self.inverter_mppt_scanning.on_value if value is not None else None
 
 
@@ -487,5 +639,82 @@ class GridPeakShavingSwitch(SolisCloudControlEntity, SwitchEntity):
             return self.inverter_grid_peak_shaving.off_value
 
     def _update_attrs(self) -> None:
-        value = self.coordinator.data.get(self.inverter_grid_peak_shaving.cid)
+        value = self.coordinator.data.cids.get(self.inverter_grid_peak_shaving.cid)
         self._attr_is_on = value == self.inverter_grid_peak_shaving.on_value if value is not None else None
+
+
+class RemoteDispatchMasterSwitch(RemoteDispatchEntity, SwitchEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: SwitchEntityDescription,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+    async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        _LOGGER.info("Turn on '%s'", self.name)
+        await self.coordinator.async_update_dispatch(self.dispatch.start())
+
+    async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        _LOGGER.info("Turn off '%s'", self.name)
+        await self.coordinator.async_update_dispatch(self.dispatch.stop())
+
+    def _update_attrs(self) -> None:
+        self._attr_is_on = self.dispatch.settings.enabled
+
+
+class RemoteDispatchLimitEnabledSwitch(RemoteDispatchEntity, SwitchEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: SwitchEntityDescription,
+        limit_type: Literal["import", "export"],
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.limit_type = limit_type
+
+    async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(True)
+
+    async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(False)
+
+    async def _set_enabled(self, enabled: bool) -> None:
+        _LOGGER.info("Set '%s' to %s", self.name, enabled)
+        if self.limit_type == "import":
+            updated = self.dispatch.with_import_limit_enabled(enabled)
+        else:
+            updated = self.dispatch.with_export_limit_enabled(enabled)
+        await self.coordinator.async_update_dispatch(updated)
+
+    def _update_attrs(self) -> None:
+        settings = self.dispatch.settings
+        limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
+        self._attr_is_on = limit.enabled
+
+
+class RemoteDispatchFunctionSwitch(RemoteDispatchEntity, SwitchEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: SwitchEntityDescription,
+        function: RemoteDispatchFunction,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.function = function
+
+    async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(True)
+
+    async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003, ARG002
+        await self._set_enabled(False)
+
+    async def _set_enabled(self, enabled: bool) -> None:
+        _LOGGER.info("Set '%s' to %s", self.name, enabled)
+        functions = replace(self.dispatch.realtime.functions, **{self.function: enabled})
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, functions=functions))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_is_on = getattr(self.dispatch.realtime.functions, self.function)

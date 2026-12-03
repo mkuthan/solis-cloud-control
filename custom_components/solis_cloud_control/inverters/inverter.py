@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchVersion
 from custom_components.solis_cloud_control.utils.safe_converters import (
     safe_convert_power_to_watts,
     safe_get_float_value,
@@ -11,6 +12,7 @@ from custom_components.solis_cloud_control.utils.safe_converters import (
 class InverterInfo:
     ENERGY_STORAGE_CONTROL_DISABLED: ClassVar[str] = "0"
     TOU_V2_MODE: ClassVar[str] = "43605"  # 0xAA55
+    REMOTE_DISPATCH_SIGNATURE: ClassVar[int] = 0xAA55
     MAX_EXPORT_POWER_DEFAULT: ClassVar[float] = 1_000_000
     MAX_EXPORT_POWER_STEP_DEFAULT: ClassVar[float] = 100
     MAX_EXPORT_POWER_SCALE_DEFAULT: ClassVar[float] = 1.0
@@ -33,6 +35,7 @@ class InverterInfo:
     parallel_number: str | None
     parallel_battery: str | None
     tou_v2_mode: str | None = None
+    remote_dispatch: tuple[int, int] | None = None
 
     @property
     def is_string_inverter(self) -> bool:
@@ -44,6 +47,16 @@ class InverterInfo:
     @property
     def is_tou_v2_enabled(self) -> bool:
         return self.tou_v2_mode is not None and self.tou_v2_mode == self.TOU_V2_MODE
+
+    @property
+    def remote_dispatch_version(self) -> DispatchVersion | None:
+        """None unless the inverter reports the Remote Dispatch signature and a valid version."""
+        if self.remote_dispatch is None:
+            return None
+        signature, raw_version = self.remote_dispatch
+        if signature != self.REMOTE_DISPATCH_SIGNATURE:
+            return None
+        return DispatchVersion.from_register(raw_version)
 
     @property
     def max_export_power(self) -> float:
@@ -448,6 +461,75 @@ class InverterGridPeakShavingPower:
 
 
 @dataclass(frozen=True)
+class InverterRemoteDispatchFailsafe:
+    min_value: int = 1
+    max_value: int = 1440
+    step: int = 1
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchPowerLimit:
+    min_value: int = 0
+    max_value: int = 6_553_400
+    step: int = 100
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchCommand:
+    max_power: float = InverterInfo.MAX_EXPORT_POWER_DEFAULT
+    power_step: float = 10
+    soc_min_value: float = 0
+    soc_max_value: float = 100
+    soc_step: float = 1
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchReserveSOC:
+    min_value: float = 0
+    step: float = 1
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchPvLimit:
+    min_value: float = 0
+    max_value: float = 100
+    step: float = 0.01
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchPeriod(InverterRemoteDispatchCommand):
+    number: int = 1
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatchPeriods:
+    PERIODS_COUNT: ClassVar[int] = 6
+
+    max_power: float = InverterInfo.MAX_EXPORT_POWER_DEFAULT
+
+    @property
+    def periods(self) -> tuple[InverterRemoteDispatchPeriod, ...]:
+        return tuple(
+            InverterRemoteDispatchPeriod(number=number, max_power=self.max_power)
+            for number in range(1, self.PERIODS_COUNT + 1)
+        )
+
+
+@dataclass(frozen=True)
+class InverterRemoteDispatch:
+    """Presence enables Remote Dispatch; optional parts exist only if the version supports them."""
+
+    version: DispatchVersion
+    failsafe: InverterRemoteDispatchFailsafe
+    import_limit: InverterRemoteDispatchPowerLimit
+    export_limit: InverterRemoteDispatchPowerLimit
+    realtime: InverterRemoteDispatchCommand
+    periods: InverterRemoteDispatchPeriods
+    reserve_soc: InverterRemoteDispatchReserveSOC | None = None
+    pv_limit: InverterRemoteDispatchPvLimit | None = None
+
+
+@dataclass(frozen=True)
 class Inverter:
     info: InverterInfo
     on_off: InverterOnOff | None = None
@@ -473,68 +555,4 @@ class Inverter:
     peak_shaving_baseline_soc: InverterPeakShavingBaselineSOC | None = None
     grid_peak_shaving: InverterGridPeakShaving | None = None
     grid_peak_shaving_power: InverterGridPeakShavingPower | None = None
-
-    @property
-    def read_batch_cids(self) -> list[int]:
-        cids: list[int] = []
-
-        if self.on_off:
-            cids.append(self.on_off.on_cid)
-            cids.append(self.on_off.off_cid)
-        if self.time:
-            cids.append(self.time.cid)
-        if self.storage_mode:
-            cids.append(self.storage_mode.cid)
-        if self.charge_discharge_slots:
-            cids.extend(self.charge_discharge_slots.all_cids)
-        if self.max_output_power:
-            cids.append(self.max_output_power.cid)
-        if self.max_export_power:
-            cids.append(self.max_export_power.cid)
-        if self.export_calibration:
-            cids.append(self.export_calibration.cid)
-        if self.power_limit:
-            cids.append(self.power_limit.cid)
-        if self.allow_export:
-            cids.append(self.allow_export.cid)
-        if self.battery_reserve_soc:
-            cids.append(self.battery_reserve_soc.cid)
-        if self.battery_over_discharge_soc:
-            cids.append(self.battery_over_discharge_soc.cid)
-        if self.battery_force_charge_soc:
-            cids.append(self.battery_force_charge_soc.cid)
-        if self.battery_recovery_soc:
-            cids.append(self.battery_recovery_soc.cid)
-        if self.battery_max_charge_soc:
-            cids.append(self.battery_max_charge_soc.cid)
-        if self.battery_max_charge_current:
-            cids.append(self.battery_max_charge_current.cid)
-        if self.battery_max_discharge_current:
-            cids.append(self.battery_max_discharge_current.cid)
-        if self.mppt_scan_interval:
-            cids.append(self.mppt_scan_interval.cid)
-        if self.mppt_scanning:
-            cids.append(self.mppt_scanning.cid)
-        if self.peak_shaving_max_usable_grid_power:
-            cids.append(self.peak_shaving_max_usable_grid_power.cid)
-        if self.peak_shaving_baseline_soc:
-            cids.append(self.peak_shaving_baseline_soc.cid)
-        if self.grid_peak_shaving:
-            cids.append(self.grid_peak_shaving.cid)
-        if self.grid_peak_shaving_power:
-            cids.append(self.grid_peak_shaving_power.cid)
-
-        return cids
-
-    @property
-    def read_cids(self) -> list[int]:
-        cids = []
-
-        if self.charge_discharge_settings:
-            cids.append(self.charge_discharge_settings.cid)
-
-        return cids
-
-    @property
-    def all_cids(self) -> list[int]:
-        return [*self.read_batch_cids, *self.read_cids]
+    remote_dispatch: InverterRemoteDispatch | None = None

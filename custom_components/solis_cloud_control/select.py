@@ -1,11 +1,13 @@
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, ClassVar
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 
+from custom_components.solis_cloud_control.domain.remote_dispatch import DispatchMode
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
 
-from .entity import SolisCloudControlEntity
+from .entity import RemoteDispatchEntity, SolisCloudControlEntity
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -42,6 +44,19 @@ async def async_setup_entry(
             )
         )
 
+    if inverter.remote_dispatch is not None:
+        entities.append(
+            RemoteDispatchModeSelect(
+                coordinator=coordinator,
+                entity_description=SelectEntityDescription(
+                    key="remote_dispatch_mode",
+                    name="Remote Dispatch Mode",
+                    icon="mdi:state-machine",
+                ),
+                modes=inverter.remote_dispatch.version.modes,
+            )
+        )
+
     async_add_entities(entities)
 
 
@@ -68,7 +83,7 @@ class StorageModeSelect(SolisCloudControlEntity, SelectEntity):
         self.inverter_storage_mode = inverter_storage_mode
 
     async def async_select_option(self, option: str) -> None:
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -90,7 +105,7 @@ class StorageModeSelect(SolisCloudControlEntity, SelectEntity):
         await self.coordinator.control(self.inverter_storage_mode.cid, value_str)
 
     def _update_attrs(self) -> None:
-        current_value = self.coordinator.data.get(self.inverter_storage_mode.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_storage_mode.cid)
 
         storage_mode = StorageMode.create(current_value)
         if storage_mode is None:
@@ -106,3 +121,33 @@ class StorageModeSelect(SolisCloudControlEntity, SelectEntity):
             self._attr_current_option = self.MODE_PEAK_SHAVING
         else:
             self._attr_current_option = None
+
+
+class RemoteDispatchModeSelect(RemoteDispatchEntity, SelectEntity):
+    MODE_OPTIONS: ClassVar[dict[str, DispatchMode]] = {
+        "Battery Hold": DispatchMode.BATTERY_HOLD,
+        "Battery Power": DispatchMode.BATTERY_POWER,
+        "Grid Power": DispatchMode.GRID_POWER,
+        "Grid Port Power": DispatchMode.GRID_PORT_POWER,
+        "Self-Consumption": DispatchMode.SELF_CONSUMPTION,
+        "Feed-In Priority": DispatchMode.FEED_IN_PRIORITY,
+    }
+
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: SelectEntityDescription,
+        modes: frozenset[DispatchMode],
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self._attr_options = [option for option, mode in self.MODE_OPTIONS.items() if mode in modes]
+
+    async def async_select_option(self, option: str) -> None:
+        updated = self.dispatch.with_realtime(replace(self.dispatch.realtime, mode=self.MODE_OPTIONS[option]))
+        _LOGGER.info("Set '%s' to %s", self.name, option)
+        await self.coordinator.async_update_dispatch(updated)
+
+    def _update_attrs(self) -> None:
+        mode = self.dispatch.realtime.mode
+        option = next((option for option, candidate in self.MODE_OPTIONS.items() if candidate == mode), None)
+        self._attr_current_option = option if option in self._attr_options else None

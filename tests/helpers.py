@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -8,6 +8,8 @@ if TYPE_CHECKING:
     from tests.fakes import FakeSolisApiClient
 
 type SetData = Callable[[dict[int, str | None]], Awaitable[None]]
+
+type SetRegisters = Callable[[dict[int, int]], Awaitable[None]]
 
 type GetEntityId = Callable[[Platform, str], str]
 
@@ -21,6 +23,10 @@ def get_state(hass: HomeAssistant, entity_id: str) -> State:
     state = hass.states.get(entity_id)
     assert state is not None, f"entity '{entity_id}' is not registered"
     return state
+
+
+def assert_registers(api_client: FakeSolisApiClient, address: int, words: Sequence[int]) -> None:
+    assert [api_client.registers.get(address + offset) for offset in range(len(words))] == list(words)
 
 
 def assert_control(
