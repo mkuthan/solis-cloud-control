@@ -61,7 +61,7 @@ class SolisCloudControlCoordinator(DataUpdateCoordinator[SolisCloudControlData])
             cids = await self._cid_service.read_all()
             remote_dispatch = await self._register_service.read_remote_dispatch()
             data = SolisCloudControlData(cids=cids, remote_dispatch=remote_dispatch)
-            _LOGGER.debug("Data read from API: %s", data)
+            _LOGGER.debug("Data read from API: %s; %s", cids, remote_dispatch)
             return data
         except (CidServiceError, RegisterServiceError) as error:
             raise UpdateFailed(error) from error

@@ -195,7 +195,7 @@ class TestTimeSlotV1Text:
             blocking=True,
         )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestTimeSlotV2Text:

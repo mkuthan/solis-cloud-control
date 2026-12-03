@@ -173,7 +173,7 @@ class TestStorageModeSelectIntegration:
             blocking=True,
         )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestRemoteDispatchModeSelect:

@@ -323,7 +323,7 @@ class TestBatteryCurrentV1:
             blocking=True,
         )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestBatteryCurrentV2:

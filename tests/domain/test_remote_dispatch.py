@@ -298,3 +298,9 @@ def test_period_command_edit_preserves_disabled_directives(dispatch: RemoteDispa
     updated = dispatch.with_period(6, replace(period, command=command))
 
     assert updated.register_writes() == (RegisterWrite(44186, (0, 0x060F, 0x0637, 2, 0, 123, 0, 20, 80, 37, 1234)),)
+
+
+def test_str_lists_raw_registers(holding: list[int]) -> None:
+    dispatch = RemoteDispatch.from_holding_registers(DispatchVersion.v3(), holding)
+    expected = ", ".join(f"{HOLDING_START + i}: '{w & 0xFFFF}'" for i, w in enumerate(holding))
+    assert str(dispatch) == expected

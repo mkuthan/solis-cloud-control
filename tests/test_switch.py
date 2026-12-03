@@ -552,7 +552,7 @@ class TestBatteryReserveSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestAllowGridChargingSwitch:
@@ -648,7 +648,7 @@ class TestAllowGridChargingSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestTimeOfUseSwitch:
@@ -744,7 +744,7 @@ class TestTimeOfUseSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestMpptScanningSwitch:
