@@ -2,7 +2,33 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.solis_cloud_control.inverters.inverter import InverterInfo, InverterOnOff
+from custom_components.solis_cloud_control.inverters.inverter import (
+    InverterInfo,
+    InverterOnOff,
+)
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        ((InverterInfo.REMOTE_DISPATCH_SIGNATURE, 1), 1),
+        ((InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3), 3),
+        ((InverterInfo.REMOTE_DISPATCH_SIGNATURE, 4), 3),
+        ((InverterInfo.REMOTE_DISPATCH_SIGNATURE, 0), None),
+        ((InverterInfo.REMOTE_DISPATCH_SIGNATURE, -1), None),
+        ((0, 3), None),
+        ((1234, 3), None),
+        (None, None),
+    ],
+)
+def test_inverter_info_remote_dispatch_version(
+    any_inverter_info: InverterInfo, words: tuple[int, int] | None, expected: int | None
+) -> None:
+    info = replace(any_inverter_info, remote_dispatch=words)
+
+    version = info.remote_dispatch_version
+
+    assert (version.number if version is not None else None) == expected
 
 
 @pytest.mark.parametrize(
