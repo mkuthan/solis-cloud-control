@@ -28,6 +28,8 @@ This is the Solis Cloud Control API integration for Home Assistant.
 - Comments: Use sparingly, explain WHY not WHAT
 - Mirror patterns from existing integration modules under `custom_components/solis_cloud_control` and tests under `tests`.
 - Prioritize maintainability, testability, and performance while matching existing simplicity. Follow logging, typing, and retry patterns already used.
+- Use parameterized logging (no f-strings inside log calls).
+- Tests assert observable outcomes, not log text.
 
 ## Architecture & Module Boundaries
 
