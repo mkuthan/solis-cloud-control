@@ -174,7 +174,7 @@ async def test_create_hybrid_inverter_max_export_power(api_client: FakeSolisApiC
     assert ensure(result.max_export_power).max_value == 2 * 10_000
 
 
-@pytest.mark.parametrize("model", ["3105", "3173", "3315", "3316", "3331", "3332", "4104", "5305"])
+@pytest.mark.parametrize("model", ["3105", "3126", "3173", "3315", "3316", "3331", "3332", "4104", "5305"])
 async def test_create_hybrid_inverter_max_export_power_scale(api_client: FakeSolisApiClient, model: str) -> None:
     api_client.inverter_details_response = {"energyStorageControl": "1", "model": model}
 

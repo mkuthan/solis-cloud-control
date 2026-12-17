@@ -73,6 +73,7 @@ def test_inverter_max_export_power(
     "model,expected_scale",
     [
         ("3105", 0.01),
+        ("3126", 0.01),
         ("3173", 0.01),
         ("3315", 0.01),
         ("3316", 0.01),
