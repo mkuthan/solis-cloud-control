@@ -1,16 +1,37 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
 from homeassistant.const import Platform
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.solis_cloud_control.const import DOMAIN
 from custom_components.solis_cloud_control.domain.storage_mode import StorageMode
-from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
+from custom_components.solis_cloud_control.inverters.inverter import InverterInfo
+from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-    from custom_components.solis_cloud_control.inverters.inverter import Inverter, InverterChargeDischargeSlots
+    from custom_components.solis_cloud_control.inverters.inverter import (
+        Inverter,
+        InverterChargeDischargeSlots,
+    )
     from tests.fakes import FakeSolisApiClient
+
+
+# Remote Dispatch function key and the functions word with the directive switched on/off
+REMOTE_DISPATCH_FUNCTIONS: dict[str, tuple[int, int]] = {
+    "remote_dispatch_pv_shutdown": (2, 1),
+    "remote_dispatch_digital_output_closed": (8, 4),
+    "remote_dispatch_allow_grid_charge": (16, 32),
+    "remote_dispatch_off_grid_battery_standby": (128, 64),
+    "remote_dispatch_battery_reserve_enabled": (512, 256),
+    "remote_dispatch_disable_discharge": (2048, 1024),
+    "remote_dispatch_demand_control_enabled": (8192, 4096),
+    "remote_dispatch_pv_limit_enabled": (32768, 16384),
+}
 
 
 def _slot_data(slots: InverterChargeDischargeSlots) -> dict[int, str]:
@@ -80,6 +101,21 @@ def mppt_scanning_entity_id(get_entity_id: GetEntityId) -> str:
 @pytest.fixture
 def grid_peak_shaving_entity_id(get_entity_id: GetEntityId) -> str:
     return get_entity_id(Platform.SWITCH, "grid_peak_shaving_switch")
+
+
+@pytest.fixture
+def remote_dispatch_master_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.SWITCH, "remote_dispatch_master")
+
+
+@pytest.fixture
+def remote_dispatch_import_limit_enabled_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.SWITCH, "remote_dispatch_import_limit_enabled")
+
+
+@pytest.fixture
+def remote_dispatch_export_limit_enabled_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.SWITCH, "remote_dispatch_export_limit_enabled")
 
 
 class TestOnOffSwitch:
@@ -516,7 +552,7 @@ class TestBatteryReserveSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestAllowGridChargingSwitch:
@@ -612,7 +648,7 @@ class TestAllowGridChargingSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestTimeOfUseSwitch:
@@ -708,7 +744,7 @@ class TestTimeOfUseSwitch:
                 blocking=True,
             )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestMpptScanningSwitch:
@@ -857,3 +893,269 @@ class TestGridPeakShavingSwitch:
         )
 
         assert_control(api_client, cid, "0", "1")
+
+
+class TestRemoteDispatchMasterSwitch:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.parametrize(("master", "expected"), [(0, "off"), (1, "on")])
+    async def test_is_on(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_master_entity_id: str,
+        master: int,
+        expected: str,
+    ) -> None:
+        await set_registers({44100: master})
+
+        assert get_state(hass, remote_dispatch_master_entity_id).state == expected
+
+    async def test_turn_on(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_master_entity_id: str,
+    ) -> None:
+        await set_registers({44101: 5})
+
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_on",
+            {"entity_id": remote_dispatch_master_entity_id},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, (1, 5, 0, 0, 0))
+
+    async def test_turn_off(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_master_entity_id: str,
+    ) -> None:
+        await set_registers({44100: 1, 44101: 5, 44103: 35})
+
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_off",
+            {"entity_id": remote_dispatch_master_entity_id},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, (0, 5, 0, 35, 0))
+
+    async def test_turn_on_requires_failsafe(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_master_entity_id: str,
+        api_client: FakeSolisApiClient,
+    ) -> None:
+        with pytest.raises(ValueError, match="failsafe"):
+            await hass.services.async_call(
+                Platform.SWITCH,
+                "turn_on",
+                {"entity_id": remote_dispatch_master_entity_id},
+                blocking=True,
+            )
+
+        assert api_client.registers == {}
+
+
+class TestRemoteDispatchLimitEnabledSwitch:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.parametrize(
+        ("entity_key", "switches", "expected"),
+        [
+            ("remote_dispatch_import_limit_enabled", 0, "off"),
+            ("remote_dispatch_import_limit_enabled", 1, "on"),
+            ("remote_dispatch_export_limit_enabled", 2, "on"),
+        ],
+    )
+    async def test_is_on(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        switches: int,
+        expected: str,
+    ) -> None:
+        await set_registers({44102: switches})
+
+        assert get_state(hass, get_entity_id(Platform.SWITCH, entity_key)).state == expected
+
+    @pytest.mark.parametrize(
+        ("entity_key", "switches"),
+        [
+            ("remote_dispatch_import_limit_enabled", 1),
+            ("remote_dispatch_export_limit_enabled", 2),
+        ],
+    )
+    async def test_turn_on(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        switches: int,
+    ) -> None:
+        await set_registers({44102: 0})
+
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_on",
+            {"entity_id": get_entity_id(Platform.SWITCH, entity_key)},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, (0, 0, switches, 0, 0))
+
+    @pytest.mark.parametrize(
+        ("entity_key", "switches"),
+        [
+            ("remote_dispatch_import_limit_enabled", 2),
+            ("remote_dispatch_export_limit_enabled", 1),
+        ],
+    )
+    async def test_turn_off_preserves_other_limit(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        switches: int,
+    ) -> None:
+        await set_registers({44102: 3})
+
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_off",
+            {"entity_id": get_entity_id(Platform.SWITCH, entity_key)},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, (0, 0, switches, 0, 0))
+
+
+class TestRemoteDispatchFunctionSwitch:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.parametrize(
+        ("entity_key", "on_word", "off_word"),
+        [(key, on_word, off_word) for key, (on_word, off_word) in REMOTE_DISPATCH_FUNCTIONS.items()],
+    )
+    async def test_is_on(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        on_word: int,
+        off_word: int,
+    ) -> None:
+        entity_id = get_entity_id(Platform.SWITCH, entity_key)
+
+        await set_registers({44108: on_word})
+        assert get_state(hass, entity_id).state == "on"
+
+        await set_registers({44108: off_word})
+        assert get_state(hass, entity_id).state == "off"
+
+        await set_registers({44108: 0})
+        assert get_state(hass, entity_id).state == "unknown"
+
+    @pytest.mark.parametrize(
+        ("entity_key", "on_word"),
+        [(key, on_word) for key, (on_word, _) in REMOTE_DISPATCH_FUNCTIONS.items()],
+    )
+    async def test_turn_on(
+        self,
+        hass: HomeAssistant,
+        api_client: FakeSolisApiClient,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        on_word: int,
+    ) -> None:
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_on",
+            {"entity_id": get_entity_id(Platform.SWITCH, entity_key)},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44108, (on_word,))
+
+    @pytest.mark.parametrize(
+        ("entity_key", "on_word", "off_word"),
+        [(key, on_word, off_word) for key, (on_word, off_word) in REMOTE_DISPATCH_FUNCTIONS.items()],
+    )
+    async def test_turn_off_preserves_other_functions(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        get_entity_id: GetEntityId,
+        entity_key: str,
+        on_word: int,
+        off_word: int,
+    ) -> None:
+        await set_registers({44108: on_word})
+
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_off",
+            {"entity_id": get_entity_id(Platform.SWITCH, entity_key)},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44108, (off_word,))
+
+
+class TestRemoteDispatchFunctionSwitchV1:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 1))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_only_v1_functions_registered(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+    ) -> None:
+        registry = er.async_get(hass)
+        v1_keys = set(list(REMOTE_DISPATCH_FUNCTIONS)[:4])
+        for key in REMOTE_DISPATCH_FUNCTIONS:
+            unique_id = f"{setup_integration.entry_id}_{key}"
+            entity_id = registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+            assert (entity_id is not None) == (key in v1_keys), key
+
+
+class TestRemoteDispatchFunctionSwitchV2:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 2))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_only_v1_and_v2_functions_registered(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+    ) -> None:
+        registry = er.async_get(hass)
+        v2_keys = set(list(REMOTE_DISPATCH_FUNCTIONS)[:-1])
+        for key in REMOTE_DISPATCH_FUNCTIONS:
+            unique_id = f"{setup_integration.entry_id}_{key}"
+            entity_id = registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+            assert (entity_id is not None) == (key in v2_keys), key

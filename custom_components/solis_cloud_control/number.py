@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
@@ -7,7 +8,7 @@ from homeassistant.const import PERCENTAGE, UnitOfElectricCurrent, UnitOfPower, 
 from custom_components.solis_cloud_control.domain.charge_discharge_settings import ChargeDischargeSettings
 from custom_components.solis_cloud_control.utils.safe_converters import safe_get_float_value
 
-from .entity import SolisCloudControlEntity
+from .entity import RemoteDispatchEntity, SolisCloudControlEntity
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -32,6 +33,11 @@ if TYPE_CHECKING:
         InverterPeakShavingBaselineSOC,
         InverterPeakShavingMaxUsableGridPower,
         InverterPowerLimit,
+        InverterRemoteDispatchCommand,
+        InverterRemoteDispatchFailsafe,
+        InverterRemoteDispatchPowerLimit,
+        InverterRemoteDispatchPvLimit,
+        InverterRemoteDispatchReserveSOC,
     )
 
     from .coordinator import SolisCloudControlCoordinator
@@ -322,6 +328,98 @@ async def async_setup_entry(
             )
         )
 
+    remote_dispatch = inverter.remote_dispatch
+
+    if remote_dispatch is not None:
+        entities.extend(
+            [
+                RemoteDispatchFailsafe(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_failsafe",
+                        name="Remote Dispatch Failsafe",
+                        icon="mdi:timer-alert-outline",
+                    ),
+                    inverter_remote_dispatch_failsafe=remote_dispatch.failsafe,
+                ),
+                RemoteDispatchPowerLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_import_limit",
+                        name="Remote Dispatch Import Limit",
+                        icon="mdi:transmission-tower-import",
+                    ),
+                    inverter_remote_dispatch_power_limit=remote_dispatch.import_limit,
+                    limit_type="import",
+                ),
+                RemoteDispatchPowerLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_export_limit",
+                        name="Remote Dispatch Export Limit",
+                        icon="mdi:transmission-tower-export",
+                    ),
+                    inverter_remote_dispatch_power_limit=remote_dispatch.export_limit,
+                    limit_type="export",
+                ),
+                RemoteDispatchPower(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_power",
+                        name="Remote Dispatch Power",
+                        icon="mdi:flash",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
+                ),
+                RemoteDispatchSocLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_soc_min",
+                        name="Remote Dispatch SOC Min",
+                        icon="mdi:battery-arrow-down",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
+                    limit_type="min",
+                ),
+                RemoteDispatchSocLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_soc_max",
+                        name="Remote Dispatch SOC Max",
+                        icon="mdi:battery-arrow-up",
+                    ),
+                    inverter_remote_dispatch_command=remote_dispatch.realtime,
+                    limit_type="max",
+                ),
+            ]
+        )
+
+        if remote_dispatch.reserve_soc is not None:
+            entities.append(
+                RemoteDispatchReserveSoc(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_reserve_soc",
+                        name="Remote Dispatch Battery Reserve SOC",
+                        icon="mdi:battery-heart-outline",
+                    ),
+                    inverter_remote_dispatch_reserve_soc=remote_dispatch.reserve_soc,
+                )
+            )
+
+        if remote_dispatch.pv_limit is not None:
+            entities.append(
+                RemoteDispatchPvLimit(
+                    coordinator=coordinator,
+                    entity_description=NumberEntityDescription(
+                        key="remote_dispatch_pv_limit",
+                        name="Remote Dispatch PV Limit",
+                        icon="mdi:solar-power-variant",
+                    ),
+                    inverter_remote_dispatch_pv_limit=remote_dispatch.pv_limit,
+                )
+            )
+
     async_add_entities(entities)
 
 
@@ -351,7 +449,7 @@ class BatteryCurrentV1(SolisCloudControlEntity, NumberEntity):
         self.slot_type = slot_type
 
     async def async_set_native_value(self, value: float) -> None:
-        current_value = self.coordinator.data.get(self.inverter_charge_discharge_settings.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_charge_discharge_settings.cid)
         charge_discharge_settings = ChargeDischargeSettings.create(current_value)
 
         if charge_discharge_settings is None:
@@ -372,7 +470,7 @@ class BatteryCurrentV1(SolisCloudControlEntity, NumberEntity):
         self._attr_native_max_value = self.inverter_charge_discharge_settings.current_max_value
 
         if self.inverter_battery_max_charge_discharge_current is not None:
-            battery_max_charge_discharge_current_str = self.coordinator.data.get(
+            battery_max_charge_discharge_current_str = self.coordinator.data.cids.get(
                 self.inverter_battery_max_charge_discharge_current.cid
             )
             battery_max_charge_discharge_current = safe_get_float_value(battery_max_charge_discharge_current_str)
@@ -381,7 +479,7 @@ class BatteryCurrentV1(SolisCloudControlEntity, NumberEntity):
                 parallel_battery_count = self.inverter_battery_max_charge_discharge_current.parallel_battery_count
                 self._attr_native_max_value = battery_max_charge_discharge_current * parallel_battery_count
 
-        current_value = self.coordinator.data.get(self.inverter_charge_discharge_settings.cid)
+        current_value = self.coordinator.data.cids.get(self.inverter_charge_discharge_settings.cid)
 
         charge_discharge_settings = ChargeDischargeSettings.create(current_value)
         if charge_discharge_settings is None:
@@ -423,7 +521,7 @@ class BatteryCurrentV2(SolisCloudControlEntity, NumberEntity):
         self._attr_native_max_value = self.inverter_charge_discharge_slot.current_max_value
 
         if self.inverter_battery_max_charge_discharge_current is not None:
-            battery_max_charge_discharge_current_str = self.coordinator.data.get(
+            battery_max_charge_discharge_current_str = self.coordinator.data.cids.get(
                 self.inverter_battery_max_charge_discharge_current.cid
             )
             battery_max_charge_discharge_current = safe_get_float_value(battery_max_charge_discharge_current_str)
@@ -432,7 +530,7 @@ class BatteryCurrentV2(SolisCloudControlEntity, NumberEntity):
                 parallel_battery_count = self.inverter_battery_max_charge_discharge_current.parallel_battery_count
                 self._attr_native_max_value = battery_max_charge_discharge_current * parallel_battery_count
 
-        value_str = self.coordinator.data.get(self.inverter_charge_discharge_slot.current_cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_charge_discharge_slot.current_cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -465,7 +563,7 @@ class BatterySocV2(SolisCloudControlEntity, NumberEntity):
     def _update_attrs(self) -> None:
         battery_over_discharge = None
         if self.inverter_battery_over_discharge_soc is not None:
-            battery_over_discharge_str = self.coordinator.data.get(self.inverter_battery_over_discharge_soc.cid)
+            battery_over_discharge_str = self.coordinator.data.cids.get(self.inverter_battery_over_discharge_soc.cid)
             battery_over_discharge = safe_get_float_value(battery_over_discharge_str)
 
         if battery_over_discharge is not None:
@@ -475,7 +573,7 @@ class BatterySocV2(SolisCloudControlEntity, NumberEntity):
 
         battery_max_charge = None
         if self.inverter_battery_max_charge_soc is not None:
-            battery_max_charge_str = self.coordinator.data.get(self.inverter_battery_max_charge_soc.cid)
+            battery_max_charge_str = self.coordinator.data.cids.get(self.inverter_battery_max_charge_soc.cid)
             battery_max_charge = safe_get_float_value(battery_max_charge_str)
 
         if battery_max_charge is not None:
@@ -483,7 +581,7 @@ class BatterySocV2(SolisCloudControlEntity, NumberEntity):
         else:
             self._attr_native_max_value = self.inverter_charge_discharge_slot.soc_max_value
 
-        value_str = self.coordinator.data.get(self.inverter_charge_discharge_slot.soc_cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_charge_discharge_slot.soc_cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -510,7 +608,7 @@ class MaxOutputPower(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_max_output_power.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_max_output_power.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_max_output_power.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -537,7 +635,7 @@ class MaxExportPower(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_max_export_power.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_max_export_power.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_max_export_power.cid)
         value = safe_get_float_value(value_str)
         self._attr_native_value = value / self.inverter_max_export_power.scale if value is not None else None
 
@@ -565,7 +663,7 @@ class ExportCalibration(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_export_calibration.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_export_calibration.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_export_calibration.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -592,7 +690,7 @@ class PowerLimit(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_power_limit.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_power_limit.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_power_limit.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -624,7 +722,7 @@ class BatterySocNumber(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_battery_soc.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_battery_soc.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_battery_soc.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -651,7 +749,7 @@ class BatteryMaxCurrentNumber(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_battery_max_current.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_battery_max_current.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_battery_max_current.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -678,7 +776,7 @@ class MpptScanIntervalNumber(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_mppt_scan_interval.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_mppt_scan_interval.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_mppt_scan_interval.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -705,7 +803,7 @@ class PeakShavingMaxUsableGridPower(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_peak_shaving_max_usable_grid_power.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_peak_shaving_max_usable_grid_power.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_peak_shaving_max_usable_grid_power.cid)
         self._attr_native_value = safe_get_float_value(value_str)
 
 
@@ -732,5 +830,177 @@ class GridPeakShavingPower(SolisCloudControlEntity, NumberEntity):
         await self.coordinator.control(self.inverter_grid_peak_shaving_power.cid, value_str)
 
     def _update_attrs(self) -> None:
-        value_str = self.coordinator.data.get(self.inverter_grid_peak_shaving_power.cid)
+        value_str = self.coordinator.data.cids.get(self.inverter_grid_peak_shaving_power.cid)
         self._attr_native_value = safe_get_float_value(value_str)
+
+
+class RemoteDispatchFailsafe(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_failsafe: InverterRemoteDispatchFailsafe,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = inverter_remote_dispatch_failsafe.min_value
+        self._attr_native_max_value = inverter_remote_dispatch_failsafe.max_value
+        self._attr_native_step = inverter_remote_dispatch_failsafe.step
+        self._attr_device_class = NumberDeviceClass.DURATION
+        self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        minutes = int(round(value))
+        _LOGGER.info("Set '%s' to %s minutes", self.name, minutes)
+        await self.coordinator.async_update_dispatch(self.dispatch.with_failsafe_minutes(minutes))
+
+    def _update_attrs(self) -> None:
+        self._attr_native_value = self.dispatch.settings.failsafe_minutes
+
+
+class RemoteDispatchPowerLimit(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_power_limit: InverterRemoteDispatchPowerLimit,
+        limit_type: Literal["import", "export"],
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.limit_type = limit_type
+
+        self._attr_native_min_value = inverter_remote_dispatch_power_limit.min_value
+        self._attr_native_max_value = inverter_remote_dispatch_power_limit.max_value
+        self._attr_native_step = inverter_remote_dispatch_power_limit.step
+        self._attr_device_class = NumberDeviceClass.POWER
+        self._attr_native_unit_of_measurement = UnitOfPower.WATT
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        watts = int(round(value))
+        _LOGGER.info("Set '%s' to %s W", self.name, watts)
+        if self.limit_type == "import":
+            updated = self.dispatch.with_import_limit_watts(watts)
+        else:
+            updated = self.dispatch.with_export_limit_watts(watts)
+        await self.coordinator.async_update_dispatch(updated)
+
+    def _update_attrs(self) -> None:
+        settings = self.dispatch.settings
+        limit = settings.import_limit if self.limit_type == "import" else settings.export_limit
+        self._attr_native_value = limit.watts
+
+
+class RemoteDispatchPower(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = -inverter_remote_dispatch_command.max_power
+        self._attr_native_max_value = inverter_remote_dispatch_command.max_power
+        self._attr_native_step = inverter_remote_dispatch_command.power_step
+        self._attr_device_class = NumberDeviceClass.POWER
+        self._attr_native_unit_of_measurement = UnitOfPower.WATT
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        watts = int(round(value))
+        _LOGGER.info("Set '%s' to %s W", self.name, watts)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, power_w=watts))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_native_value = self.dispatch.realtime.power_w
+
+
+class RemoteDispatchSocLimit(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_command: InverterRemoteDispatchCommand,
+        limit_type: Literal["min", "max"],
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+        self.limit_type = limit_type
+
+        self._attr_native_min_value = inverter_remote_dispatch_command.soc_min_value
+        self._attr_native_max_value = inverter_remote_dispatch_command.soc_max_value
+        self._attr_native_step = inverter_remote_dispatch_command.soc_step
+        self._attr_device_class = NumberDeviceClass.BATTERY
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = int(round(value))
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        if self.limit_type == "min":
+            command = replace(self.dispatch.realtime, soc_min_pct=percent)
+        else:
+            command = replace(self.dispatch.realtime, soc_max_pct=percent)
+        await self.coordinator.async_update_dispatch(self.dispatch.with_realtime(command))
+
+    def _update_attrs(self) -> None:
+        realtime = self.dispatch.realtime
+        self._attr_native_value = realtime.soc_min_pct if self.limit_type == "min" else realtime.soc_max_pct
+
+
+class RemoteDispatchReserveSoc(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_reserve_soc: InverterRemoteDispatchReserveSOC,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = inverter_remote_dispatch_reserve_soc.min_value
+        self._attr_native_step = inverter_remote_dispatch_reserve_soc.step
+        self._attr_device_class = NumberDeviceClass.BATTERY
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = int(round(value))
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, reserve_soc_pct=percent))
+        )
+
+    def _update_attrs(self) -> None:
+        realtime = self.dispatch.realtime
+        # The domain rejects a reserve above the SOC ceiling, so advertise the same bound here.
+        self._attr_native_max_value = realtime.soc_max_pct
+        self._attr_native_value = realtime.reserve_soc_pct
+
+
+class RemoteDispatchPvLimit(RemoteDispatchEntity, NumberEntity):
+    def __init__(
+        self,
+        coordinator: SolisCloudControlCoordinator,
+        entity_description: NumberEntityDescription,
+        inverter_remote_dispatch_pv_limit: InverterRemoteDispatchPvLimit,
+    ) -> None:
+        super().__init__(coordinator, entity_description)
+
+        self._attr_native_min_value = inverter_remote_dispatch_pv_limit.min_value
+        self._attr_native_max_value = inverter_remote_dispatch_pv_limit.max_value
+        self._attr_native_step = inverter_remote_dispatch_pv_limit.step
+        self._attr_native_unit_of_measurement = PERCENTAGE
+        self._attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        percent = round(value, 2)
+        _LOGGER.info("Set '%s' to %s%%", self.name, percent)
+        await self.coordinator.async_update_dispatch(
+            self.dispatch.with_realtime(replace(self.dispatch.realtime, pv_limit_pct=percent))
+        )
+
+    def _update_attrs(self) -> None:
+        self._attr_native_value = self.dispatch.realtime.pv_limit_pct

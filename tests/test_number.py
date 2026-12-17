@@ -3,7 +3,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 from homeassistant.const import Platform
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.solis_cloud_control.api.solis_api_error import SolisCloudControlApiError
+from custom_components.solis_cloud_control.const import DOMAIN
 from custom_components.solis_cloud_control.inverters.inverter import (
     Inverter,
     InverterBatteryForceChargeSOC,
@@ -12,19 +16,26 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterChargeDischargeSlot,
     InverterExportCalibration,
     InverterGridPeakShavingPower,
+    InverterInfo,
     InverterMaxExportPower,
     InverterMaxOutputPower,
     InverterMpptScanInterval,
     InverterPeakShavingBaselineSOC,
     InverterPeakShavingMaxUsableGridPower,
     InverterPowerLimit,
+    InverterRemoteDispatchCommand,
+    InverterRemoteDispatchFailsafe,
+    InverterRemoteDispatchPowerLimit,
+    InverterRemoteDispatchPvLimit,
+    InverterRemoteDispatchReserveSOC,
 )
-from tests.helpers import GetEntityId, SetData, assert_control, ensure, get_state
+from tests.helpers import GetEntityId, SetData, SetRegisters, assert_control, assert_registers, ensure, get_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from homeassistant.core import HomeAssistant
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from tests.fakes import FakeSolisApiClient
 
@@ -107,6 +118,46 @@ def peak_shaving_baseline_soc_entity_id(get_entity_id: GetEntityId) -> str:
 @pytest.fixture
 def grid_peak_shaving_power_entity_id(get_entity_id: GetEntityId) -> str:
     return get_entity_id(Platform.NUMBER, "grid_peak_shaving_power")
+
+
+@pytest.fixture
+def remote_dispatch_failsafe_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_failsafe")
+
+
+@pytest.fixture
+def remote_dispatch_import_limit_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_import_limit")
+
+
+@pytest.fixture
+def remote_dispatch_export_limit_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_export_limit")
+
+
+@pytest.fixture
+def remote_dispatch_power_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_power")
+
+
+@pytest.fixture
+def remote_dispatch_soc_min_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_soc_min")
+
+
+@pytest.fixture
+def remote_dispatch_soc_max_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_soc_max")
+
+
+@pytest.fixture
+def remote_dispatch_reserve_soc_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_reserve_soc")
+
+
+@pytest.fixture
+def remote_dispatch_pv_limit_entity_id(get_entity_id: GetEntityId) -> str:
+    return get_entity_id(Platform.NUMBER, "remote_dispatch_pv_limit")
 
 
 class TestBatteryCurrentV1:
@@ -272,7 +323,7 @@ class TestBatteryCurrentV1:
             blocking=True,
         )
 
-        assert api_client.cids == {}
+        assert api_client.cids_old == {}
 
 
 class TestBatteryCurrentV2:
@@ -1359,3 +1410,396 @@ class TestMaxExportPowerScaled:
         )
 
         assert_control(api_client, ensure(any_inverter.max_export_power).cid, expected_str)
+
+
+class TestRemoteDispatchFailsafe:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entity_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_failsafe_entity_id: str,
+    ) -> None:
+        state = get_state(hass, remote_dispatch_failsafe_entity_id)
+        assert state.attributes.get("min") == InverterRemoteDispatchFailsafe.min_value
+        assert state.attributes.get("max") == InverterRemoteDispatchFailsafe.max_value
+        assert state.attributes.get("step") == InverterRemoteDispatchFailsafe.step
+        assert state.attributes.get("unit_of_measurement") == "min"
+
+    async def test_native_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_failsafe_entity_id: str,
+    ) -> None:
+        await set_registers({44101: 15})
+
+        state = get_state(hass, remote_dispatch_failsafe_entity_id)
+        assert state.state == "15"
+
+    async def test_unavailable_when_register_read_fails(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_failsafe_entity_id: str,
+    ) -> None:
+        api_client.read_registers_error = SolisCloudControlApiError("register read failed")
+        await set_registers({})
+
+        state = get_state(hass, remote_dispatch_failsafe_entity_id)
+        assert state.state == "unavailable"
+
+    @pytest.mark.parametrize(("value", "expected_minutes"), [(30, 30), (30.6, 31)])
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_failsafe_entity_id: str,
+        value: float,
+        expected_minutes: int,
+    ) -> None:
+        await set_registers({44101: 15})
+
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": remote_dispatch_failsafe_entity_id, "value": value},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, (0, expected_minutes, 0, 0, 0))
+
+
+class TestRemoteDispatchPowerLimit:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entities_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_import_limit_entity_id: str,
+        remote_dispatch_export_limit_entity_id: str,
+    ) -> None:
+        for entity_id in [remote_dispatch_import_limit_entity_id, remote_dispatch_export_limit_entity_id]:
+            state = get_state(hass, entity_id)
+            assert state.attributes.get("min") == InverterRemoteDispatchPowerLimit.min_value
+            assert state.attributes.get("max") == InverterRemoteDispatchPowerLimit.max_value
+            assert state.attributes.get("step") == InverterRemoteDispatchPowerLimit.step
+            assert state.attributes.get("unit_of_measurement") == "W"
+
+    @pytest.mark.parametrize(
+        ("entity_id_fixture", "register", "raw_value", "expected"),
+        [
+            ("remote_dispatch_import_limit_entity_id", 44103, 35, "3500"),
+            ("remote_dispatch_export_limit_entity_id", 44104, 12, "1200"),
+        ],
+    )
+    async def test_native_value(
+        self,
+        request: pytest.FixtureRequest,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        entity_id_fixture: str,
+        register: int,
+        raw_value: int,
+        expected: str,
+    ) -> None:
+        await set_registers({register: raw_value})
+
+        state = get_state(hass, request.getfixturevalue(entity_id_fixture))
+        assert state.state == expected
+
+    @pytest.mark.usefixtures("setup_integration")
+    @pytest.mark.parametrize(
+        ("entity_id_fixture", "value", "words"),
+        [
+            ("remote_dispatch_import_limit_entity_id", 3500, (0, 0, 0, 35, 0)),
+            ("remote_dispatch_export_limit_entity_id", 1200, (0, 0, 0, 0, 12)),
+            ("remote_dispatch_import_limit_entity_id", 3499.6, (0, 0, 0, 35, 0)),
+        ],
+    )
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        api_client: FakeSolisApiClient,
+        request: pytest.FixtureRequest,
+        entity_id_fixture: str,
+        value: float,
+        words: tuple[int, ...],
+    ) -> None:
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": request.getfixturevalue(entity_id_fixture), "value": value},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44100, words)
+
+
+class TestRemoteDispatchPower:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entity_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_power_entity_id: str,
+    ) -> None:
+        command = InverterRemoteDispatchCommand()
+        state = get_state(hass, remote_dispatch_power_entity_id)
+        assert state.attributes.get("min") == -command.max_power
+        assert state.attributes.get("max") == command.max_power
+        assert state.attributes.get("step") == command.power_step
+        assert state.attributes.get("unit_of_measurement") == "W"
+
+    @pytest.mark.parametrize(
+        ("power_high", "power_low", "expected"),
+        [
+            (0, 300, "3000"),
+            (0xFFFF, 0xFED4, "-3000"),
+        ],
+    )
+    async def test_native_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_power_entity_id: str,
+        power_high: int,
+        power_low: int,
+        expected: str,
+    ) -> None:
+        await set_registers({44106: power_high, 44107: power_low})
+
+        assert get_state(hass, remote_dispatch_power_entity_id).state == expected
+
+    @pytest.mark.usefixtures("setup_integration")
+    @pytest.mark.parametrize(
+        ("value", "words"),
+        [
+            (1230, (0, 0, 123, 0, 0, 0, 0, 0)),
+            (3499.6, (0, 0, 350, 0, 0, 0, 0, 0)),
+            (-3500, (0, 0xFFFF, 0xFEA2, 0, 0, 0, 0, 0)),
+        ],
+    )
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_power_entity_id: str,
+        value: float,
+        words: tuple[int, ...],
+    ) -> None:
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": remote_dispatch_power_entity_id, "value": value},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44105, words)
+
+
+class TestRemoteDispatchSocLimit:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entities_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_soc_min_entity_id: str,
+        remote_dispatch_soc_max_entity_id: str,
+    ) -> None:
+        command = InverterRemoteDispatchCommand()
+        for entity_id in [remote_dispatch_soc_min_entity_id, remote_dispatch_soc_max_entity_id]:
+            state = get_state(hass, entity_id)
+            assert state.attributes.get("min") == command.soc_min_value
+            assert state.attributes.get("max") == command.soc_max_value
+            assert state.attributes.get("step") == command.soc_step
+            assert state.attributes.get("unit_of_measurement") == "%"
+
+    @pytest.mark.parametrize(
+        ("entity_id_fixture", "register", "raw_value", "expected"),
+        [
+            ("remote_dispatch_soc_min_entity_id", 44109, 10, "10"),
+            ("remote_dispatch_soc_max_entity_id", 44110, 90, "90"),
+        ],
+    )
+    async def test_native_value(
+        self,
+        request: pytest.FixtureRequest,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        entity_id_fixture: str,
+        register: int,
+        raw_value: int,
+        expected: str,
+    ) -> None:
+        await set_registers({register: raw_value})
+
+        assert get_state(hass, request.getfixturevalue(entity_id_fixture)).state == expected
+
+    @pytest.mark.usefixtures("setup_integration")
+    @pytest.mark.parametrize(
+        ("entity_id_fixture", "value", "words"),
+        [
+            ("remote_dispatch_soc_min_entity_id", 20, (0, 0, 0, 0, 20, 90, 0, 0)),
+            ("remote_dispatch_soc_max_entity_id", 80, (0, 0, 0, 0, 10, 80, 0, 0)),
+        ],
+    )
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        request: pytest.FixtureRequest,
+        entity_id_fixture: str,
+        value: float,
+        words: tuple[int, ...],
+    ) -> None:
+        await set_registers({44109: 10, 44110: 90})
+
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": request.getfixturevalue(entity_id_fixture), "value": value},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44105, words)
+
+
+class TestRemoteDispatchReserveSoc:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entity_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_reserve_soc_entity_id: str,
+    ) -> None:
+        reserve_soc = InverterRemoteDispatchReserveSOC()
+        state = get_state(hass, remote_dispatch_reserve_soc_entity_id)
+        assert state.attributes.get("min") == reserve_soc.min_value
+        assert state.attributes.get("step") == reserve_soc.step
+        assert state.attributes.get("unit_of_measurement") == "%"
+
+    async def test_native_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_reserve_soc_entity_id: str,
+    ) -> None:
+        await set_registers({44110: 90, 44111: 40})
+
+        state = get_state(hass, remote_dispatch_reserve_soc_entity_id)
+        assert state.state == "40"
+        assert state.attributes.get("max") == 90
+
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_reserve_soc_entity_id: str,
+    ) -> None:
+        await set_registers({44109: 10, 44110: 90})
+
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": remote_dispatch_reserve_soc_entity_id, "value": 45},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44105, (0, 0, 0, 0, 10, 90, 45, 0))
+
+    async def test_async_set_value_above_soc_ceiling(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_reserve_soc_entity_id: str,
+    ) -> None:
+        await set_registers({44109: 10, 44110: 90})
+
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                Platform.NUMBER,
+                "set_value",
+                {"entity_id": remote_dispatch_reserve_soc_entity_id, "value": 95},
+                blocking=True,
+            )
+
+
+class TestRemoteDispatchPvLimit:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 3))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_entity_registered(
+        self,
+        hass: HomeAssistant,
+        remote_dispatch_pv_limit_entity_id: str,
+    ) -> None:
+        pv_limit = InverterRemoteDispatchPvLimit()
+        state = get_state(hass, remote_dispatch_pv_limit_entity_id)
+        assert state.attributes.get("min") == pv_limit.min_value
+        assert state.attributes.get("max") == pv_limit.max_value
+        assert state.attributes.get("step") == pv_limit.step
+        assert state.attributes.get("unit_of_measurement") == "%"
+
+    async def test_native_value(
+        self,
+        hass: HomeAssistant,
+        set_registers: SetRegisters,
+        remote_dispatch_pv_limit_entity_id: str,
+    ) -> None:
+        await set_registers({44112: 7564})
+
+        assert get_state(hass, remote_dispatch_pv_limit_entity_id).state == "75.64"
+
+    async def test_async_set_value(
+        self,
+        hass: HomeAssistant,
+        api_client: FakeSolisApiClient,
+        remote_dispatch_pv_limit_entity_id: str,
+    ) -> None:
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": remote_dispatch_pv_limit_entity_id, "value": 12.34},
+            blocking=True,
+        )
+
+        assert_registers(api_client, 44105, (0, 0, 0, 0, 0, 0, 0, 1234))
+
+
+class TestRemoteDispatchNumberVersions:
+    @pytest.fixture
+    def any_inverter_info(self, any_inverter_info: InverterInfo) -> InverterInfo:
+        return replace(any_inverter_info, remote_dispatch=(InverterInfo.REMOTE_DISPATCH_SIGNATURE, 1))
+
+    @pytest.mark.usefixtures("setup_integration")
+    async def test_v2_and_v3_entities_are_not_registered(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+    ) -> None:
+        registry = er.async_get(hass)
+        for key in ("remote_dispatch_reserve_soc", "remote_dispatch_pv_limit"):
+            unique_id = f"{setup_integration.entry_id}_{key}"
+            assert registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id) is None
