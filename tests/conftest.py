@@ -9,6 +9,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_socket import enable_socket, socket_allow_hosts
 
 from custom_components.solis_cloud_control.const import CONF_INVERTER_SN, DOMAIN
+from custom_components.solis_cloud_control.coordinator import SolisCloudControlData
 from custom_components.solis_cloud_control.inverters.inverter import (
     Inverter,
     InverterAllowExport,
@@ -36,6 +37,7 @@ from custom_components.solis_cloud_control.inverters.inverter import (
     InverterStorageMode,
     InverterTime,
 )
+from custom_components.solis_cloud_control.inverters.inverter_factory import create_remote_dispatch
 from tests.fakes import FakeSolisApiClient
 
 if TYPE_CHECKING:
@@ -43,7 +45,7 @@ if TYPE_CHECKING:
 
     from homeassistant.core import HomeAssistant
 
-    from tests.helpers import GetEntityId, SetData
+    from tests.helpers import GetEntityId, SetData, SetRegisters
 
 
 # https://github.com/MatthewFlamm/pytest-homeassistant-custom-component/issues/154
@@ -94,6 +96,7 @@ def any_inverter_info() -> InverterInfo:
         parallel_number="any_parallel_number",
         parallel_battery="any_parallel_battery",
         tou_v2_mode="any_tou_v2_mode",
+        remote_dispatch=(-1, -1),
     )
 
 
@@ -124,6 +127,7 @@ def any_inverter(any_inverter_info: InverterInfo) -> Inverter:
         peak_shaving_baseline_soc=InverterPeakShavingBaselineSOC(),
         grid_peak_shaving=InverterGridPeakShaving(),
         grid_peak_shaving_power=InverterGridPeakShavingPower(),
+        remote_dispatch=create_remote_dispatch(any_inverter_info),
     )
 
 
@@ -161,11 +165,36 @@ def get_entity_id(hass: HomeAssistant, setup_integration: MockConfigEntry) -> Ge
 
 
 @pytest.fixture
-def set_data(hass: HomeAssistant, setup_integration: MockConfigEntry) -> SetData:
-    # Merges into the coordinator data and waits for entities to process the update
+def set_data(hass: HomeAssistant, setup_integration: MockConfigEntry, api_client: FakeSolisApiClient) -> SetData:
+    """Set CID values as the API would report them and notify entities immediately."""
+
     async def _set_data(values: dict[int, str | None]) -> None:
         coordinator = setup_integration.runtime_data.coordinator
-        coordinator.async_set_updated_data({**coordinator.data, **values})
+
+        for cid, value in values.items():
+            if value is None:
+                api_client.cids.pop(cid, None)
+            else:
+                api_client.cids[cid] = value
+
+        coordinator.async_set_updated_data(
+            SolisCloudControlData(
+                cids={**coordinator.data.cids, **values}, remote_dispatch=coordinator.data.remote_dispatch
+            )
+        )
         await hass.async_block_till_done()
 
     return _set_data
+
+
+@pytest.fixture
+def set_registers(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, api_client: FakeSolisApiClient
+) -> SetRegisters:
+    async def _set_registers(values: dict[int, int]) -> None:
+        coordinator = setup_integration.runtime_data.coordinator
+        api_client.registers.update(values)
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    return _set_registers

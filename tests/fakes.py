@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from custom_components.solis_cloud_control.api.solis_api_protocol import DEFAULT_MAX_RETRY_TIME_SECONDS
+from custom_components.solis_cloud_control.utils.modbus import RegisterWrite
 
 
 @dataclass
@@ -11,9 +12,12 @@ class FakeSolisApiClient:
     cids: dict[int, str] = field(default_factory=dict)
     cids_old: dict[int, str | None] = field(default_factory=dict)
     inverter_details_response: dict[str, Any] = field(default_factory=dict)
+    registers: dict[int, int] = field(default_factory=dict)
 
     read_error: Exception | None = None
     read_batch_error: Exception | None = None
+    read_registers_error: Exception | None = None
+    control_at_command_error: Exception | None = None
     control_error: Exception | None = None
     inverter_details_error: Exception | None = None
 
@@ -40,6 +44,20 @@ class FakeSolisApiClient:
 
         return {cid: self.cids[cid] for cid in cids if cid in self.cids}
 
+    async def read_registers(
+        self,
+        inverter_sn: str,  # noqa: ARG002
+        addr: int,
+        function_code: str = "03",  # noqa: ARG002
+        register_number: int = 1,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
+    ) -> list[int]:
+        if self.read_registers_error is not None:
+            raise self.read_registers_error
+
+        # Unknown registers read as zero, like an inverter without the remote dispatch support
+        return [self.registers.get(addr + offset, 0) for offset in range(register_number)]
+
     async def control(
         self,
         inverter_sn: str,  # noqa: ARG002
@@ -53,6 +71,18 @@ class FakeSolisApiClient:
 
         self.cids[cid] = value
         self.cids_old[cid] = old_value
+
+    async def control_at_command(
+        self,
+        inverter_sn: str,  # noqa: ARG002
+        frame: str,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,  # noqa: ARG002
+    ) -> None:
+        if self.control_at_command_error is not None:
+            raise self.control_at_command_error
+
+        write = RegisterWrite.from_rtu_frame(frame)
+        self.registers.update({write.address + offset: word for offset, word in enumerate(write.words)})
 
     async def inverter_list(
         self,

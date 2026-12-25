@@ -11,6 +11,15 @@ class SolisCloudControlApiProtocol(Protocol):
         max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> str: ...
 
+    async def read_registers(
+        self,
+        inverter_sn: str,
+        addr: int,
+        function_code: str = "03",
+        register_number: int = 1,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
+    ) -> list[int]: ...
+
     async def read_batch(
         self,
         inverter_sn: str,
@@ -24,6 +33,13 @@ class SolisCloudControlApiProtocol(Protocol):
         cid: int,
         value: str,
         old_value: str | None = None,
+        max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
+    ) -> None: ...
+
+    async def control_at_command(
+        self,
+        inverter_sn: str,
+        frame: str,
         max_retry_time: float = DEFAULT_MAX_RETRY_TIME_SECONDS,
     ) -> None: ...
 
